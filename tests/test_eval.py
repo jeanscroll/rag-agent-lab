@@ -13,13 +13,186 @@ Consignes :
 4. Ce test échoue si le score moyen passe sous un seuil : c'est votre non-régression.
 
 Terminé quand : `uv run pytest` donne un score par critère, visible aussi dans Langfuse.
+
+Critères mesurés (un score de 0 à 1 par question et par critère) :
+- retrieval  : une source attendue figure dans les citations (questions avec expected_sources).
+- refus      : refus correct sans citation (questions hors corpus et « autre équipe »).
+- isolation  : toutes les citations viennent de l'équipe demandée (contrôle déterministe).
+- fidelite   : un LLM juge note si la réponse est soutenue par les passages (LLM juge).
+
+Lancer : uv run pytest -s   (-s affiche le tableau des scores)
 """
 
+import json
+from pathlib import Path
+
 import pytest
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_mistralai import ChatMistralAI
+from langfuse import get_client, observe
+from langfuse.langchain import CallbackHandler
+from pydantic import BaseModel, Field
+
+from lab.config import settings
+from lab.step2_ingest import get_store
+from lab.step3_rag import K, RagAnswer, build_rag_chain, format_context
+
+ROOT = Path(__file__).resolve().parents[1]
+QUESTIONS_PATH = ROOT / "eval" / "questions.jsonl"
+
+# Seuils de non-régression (à ajuster selon votre jeu de questions).
+SEUILS = {"retrieval": 0.8, "refus": 0.8, "isolation": 1.0, "fidelite": 0.7}
+
+RETRIEVAL_TYPES = {"in_corpus", "ambigu"}
+REFUS_TYPES = {"out_of_corpus", "autre_equipe"}
 
 
-# xfail strict : tant que l'étape 7 n'est pas faite, la suite affiche « 1 xfailed »
-# (et non un « passed » trompeur). Une fois l'évaluation écrite, retirez ce marqueur.
-@pytest.mark.xfail(raises=NotImplementedError, strict=True, reason="À implémenter à l'étape 7")
-def test_reference_set() -> None:
-    raise NotImplementedError
+class Verdict(BaseModel):
+    score: float = Field(ge=0.0, le=1.0, description="1 = fidèle aux passages, 0 = invente.")
+    justification: str = Field(description="Une phrase.")
+
+
+JUDGE_SYSTEM = (
+    "Tu évalues la fidélité d'une réponse à ses sources. Donne 1 si chaque affirmation "
+    "de la réponse est soutenue par les passages, ou si la réponse dit correctement que "
+    "l'information n'est pas dans les passages. Donne 0 si la réponse affirme des faits "
+    "absents des passages. Justifie en une phrase."
+)
+
+JUDGE_PROMPT = ChatPromptTemplate.from_messages(
+    [
+        ("system", JUDGE_SYSTEM),
+        ("human", "Question : {question}\n\nPassages :\n{context}\n\nRéponse à évaluer :\n{answer}"),
+    ]
+)
+
+
+class Result(BaseModel):
+    question: str
+    team: str
+    type: str
+    answer: str
+    sources: list[str]
+    scores: dict[str, float | None]
+    justification: str
+    trace_id: str | None = None
+
+
+def load_questions() -> list[dict]:
+    lines = QUESTIONS_PATH.read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in lines if line.strip()]
+
+
+def judge(question: str, team: str, answer: str) -> Verdict:
+    """Second appel au modèle : note la fidélité de la réponse aux passages de l'équipe."""
+    passages = get_store().similarity_search(question, k=K, filter={"team": team})
+    model = ChatMistralAI(
+        model=settings.chat_model,
+        api_key=settings.mistral_api_key,
+        temperature=0,
+    ).with_structured_output(Verdict)
+    chain = JUDGE_PROMPT | model
+    return chain.invoke(
+        {"question": question, "context": format_context(passages), "answer": answer},
+        config={"callbacks": [CallbackHandler()]},
+    )
+
+
+@observe(name="eval_question")
+def evaluate(q: dict) -> Result:
+    langfuse = get_client()
+    team = q["team"]
+    chain = build_rag_chain(team)
+    answer: RagAnswer = chain.invoke(
+        {"question": q["question"]},
+        config={"callbacks": [CallbackHandler()]},
+    )
+    trace_id = langfuse.get_current_trace_id()
+
+    sources = [c.source for c in answer.citations]
+    refused = "Je ne trouve pas" in answer.reponse  # même formulation que REFUSAL (step3)
+
+    scores: dict[str, float | None] = {}
+    if q["type"] in RETRIEVAL_TYPES and q["expected_sources"]:
+        scores["retrieval"] = 1.0 if set(sources) & set(q["expected_sources"]) else 0.0
+    else:
+        scores["retrieval"] = None
+    scores["refus"] = (1.0 if refused and not sources else 0.0) if q["type"] in REFUS_TYPES else None
+    scores["isolation"] = 1.0 if all(s.startswith(f"{team}/") for s in sources) else 0.0
+
+    verdict = judge(q["question"], team, answer.reponse)
+    scores["fidelite"] = verdict.score
+
+    for name, value in scores.items():
+        if value is not None:
+            langfuse.create_score(
+                name=name,
+                value=value,
+                trace_id=trace_id,
+                data_type="NUMERIC",
+                comment=verdict.justification if name == "fidelite" else None,
+            )
+
+    return Result(
+        question=q["question"],
+        team=team,
+        type=q["type"],
+        answer=answer.reponse,
+        sources=sources,
+        scores=scores,
+        justification=verdict.justification,
+        trace_id=trace_id,
+    )
+
+
+def mean(results: list[Result], critere: str) -> float | None:
+    values = [r.scores[critere] for r in results if r.scores[critere] is not None]
+    return sum(values) / len(values) if values else None
+
+
+def print_table(results: list[Result]) -> None:
+    print("\n" + "=" * 100)
+    print(f"{'question':52} {'type':13} {'retr':>5} {'refus':>5} {'isol':>5} {'fidel':>5}")
+    print("-" * 100)
+    for r in results:
+        cells = [
+            "  -  " if r.scores[c] is None else f"{r.scores[c]:5.2f}"
+            for c in ("retrieval", "refus", "isolation", "fidelite")
+        ]
+        print(f"{r.question[:52]:52} {r.type:13} {cells[0]:>5} {cells[1]:>5} {cells[2]:>5} {cells[3]:>5}")
+    print("-" * 100)
+    for critere, seuil in SEUILS.items():
+        m = mean(results, critere)
+        label = "n/a" if m is None else f"{m:.2f}"
+        print(f"moyenne {critere:10} : {label:>5}   (seuil {seuil:.2f})")
+    print("=" * 100)
+
+
+@pytest.fixture(scope="session")
+def results() -> list[Result]:
+    out = [evaluate(q) for q in load_questions()]
+    get_client().flush()  # envoie les scores et les traces à Langfuse
+    print_table(out)
+    return out
+
+
+def _assert_seuil(results: list[Result], critere: str) -> None:
+    m = mean(results, critere)
+    assert m is not None, f"aucune question applicable au critère « {critere} »"
+    assert m >= SEUILS[critere], f"« {critere} » moyen {m:.2f} sous le seuil {SEUILS[critere]:.2f}"
+
+
+def test_retrieval(results: list[Result]) -> None:
+    _assert_seuil(results, "retrieval")
+
+
+def test_refus(results: list[Result]) -> None:
+    _assert_seuil(results, "refus")
+
+
+def test_isolation(results: list[Result]) -> None:
+    _assert_seuil(results, "isolation")
+
+
+def test_fidelite(results: list[Result]) -> None:
+    _assert_seuil(results, "fidelite")
