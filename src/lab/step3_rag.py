@@ -58,8 +58,6 @@ class LlmAnswer(BaseModel):
 SYSTEM_PROMPT = (
     "Tu réponds en français, UNIQUEMENT à partir du contexte fourni. "
     "Cite dans ta réponse les passages utilisés avec leur numéro [n]. "
-    f"Si le contexte ne contient pas la réponse, réponds exactement : « {REFUSAL} » "
-    "et renvoie une liste vide de numéros."
 )
 
 PROMPT = ChatPromptTemplate.from_messages(
