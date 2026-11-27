@@ -20,6 +20,10 @@ dependencies = [
     "psycopg[binary]",
     "mcp[cli]",                  # bloc 1 : serveur MCP (FastMCP) + inspecteur (mcp dev)
     "langchain-mcp-adapters",    # bloc 1 : MultiServerMCPClient pour LangGraph
+    "langchain-azure-ai",        # bloc 3 : modèles Foundry (AzureAIOpenAIApiChatModel)
+    "azure-identity",            # bloc 3 : DefaultAzureCredential (az login)
+    "azure-search-documents",    # bloc 3 : Azure AI Search
+    "httpx",                     # bloc 3 : Prompt Shields (REST)
 ]
 
 [dependency-groups]
