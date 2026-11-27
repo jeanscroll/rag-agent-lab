@@ -42,8 +42,8 @@ from lab.step3_rag import build_rag_chain
 MAX_TOURS = 3
 
 
-@tool
-def search_docs(question: str, team: str) -> str:
+@tool(response_format="content_and_artifact")
+def search_docs(question: str, team: str) -> tuple[str, list[dict]]:
     """Cherche la réponse dans les documents internes de l'équipe indiquée.
 
     Utilise cet outil pour toute question sur le contenu des documents
@@ -52,7 +52,9 @@ def search_docs(question: str, team: str) -> str:
     """
     answer = build_rag_chain(team).invoke({"question": question})
     sources = "; ".join(f"{c.source}, p. {c.page}" for c in answer.citations) or "aucune"
-    return f"{answer.reponse}\nSources : {sources}"
+    # Le texte va au modèle ; les citations (artifact) vont au code, pas au modèle.
+    content = f"{answer.reponse}\nSources : {sources}"
+    return content, [c.model_dump() for c in answer.citations]
 
 
 @tool
@@ -112,17 +114,22 @@ def build_agent():
     return model.bind_tools(TOOLS)
 
 
-def execute_tool(call: dict, team: str, config: dict) -> str:
-    """Exécute un appel d'outil demandé par le modèle, en renvoyant l'erreur au modèle si besoin."""
+def execute_tool(call: dict, team: str, config: dict) -> ToolMessage:
+    """Exécute un appel d'outil demandé par le modèle et renvoie son ToolMessage.
+
+    L'erreur d'un outil est renvoyée au modèle, qui peut corriger son appel.
+    """
     name = call["name"]
     args = dict(call["args"])
     if name == "search_docs":
         # L'équipe vient de la requête, jamais du modèle : sinon il pourrait chercher ailleurs.
         args["team"] = team
     try:
-        return str(TOOLS_BY_NAME[name].invoke(args, config=config))
+        # Invoquer avec un ToolCall renvoie un ToolMessage, avec son artifact éventuel.
+        tool_call = {"name": name, "args": args, "id": call["id"], "type": "tool_call"}
+        return TOOLS_BY_NAME[name].invoke(tool_call, config=config)
     except Exception as e:  # noqa: BLE001 - voulu : le modèle reçoit l'erreur et peut corriger son appel
-        return f"Erreur de l'outil {name} : {e}"
+        return ToolMessage(content=f"Erreur de l'outil {name} : {e}", tool_call_id=call["id"])
 
 
 @observe(name="agent_run")
@@ -145,8 +152,7 @@ def run_agent(agent, question: str, team: str) -> AgentResult:
             )
         for call in ai.tool_calls:
             called.append(call["name"])
-            result = execute_tool(call, team, config)
-            messages.append(ToolMessage(content=result, tool_call_id=call["id"]))
+            messages.append(execute_tool(call, team, config))
 
     return AgentResult(
         answer=f"(arrêt : {MAX_TOURS} tours atteints sans réponse finale)",

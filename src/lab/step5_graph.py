@@ -52,6 +52,8 @@ APPROBATIONS = {"oui", "yes", "ok", "true"}
 class AgentState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
     team: str
+    # Citations des recherches du dernier passage dans "tools" (remplacées à chaque fois).
+    citations: list[dict]
 
 
 def agent_node(state: AgentState, config: RunnableConfig) -> dict:
@@ -77,14 +79,21 @@ def tools_node(state: AgentState, config: RunnableConfig) -> dict:
         )
         approved = str(decision).strip().lower() in APPROBATIONS
 
-    messages = []
+    messages: list[ToolMessage] = []
+    citations: list[dict] = []
     for call in calls:
         if call["name"] == "escalate_to_human" and not approved:
-            content = "Escalade refusée par l'opérateur : aucun ticket créé."
-        else:
-            content = execute_tool(call, state["team"], config)
-        messages.append(ToolMessage(content=content, tool_call_id=call["id"]))
-    return {"messages": messages}
+            messages.append(
+                ToolMessage(
+                    content="Escalade refusée par l'opérateur : aucun ticket créé.",
+                    tool_call_id=call["id"],
+                )
+            )
+            continue
+        tool_message = execute_tool(call, state["team"], config)
+        messages.append(tool_message)
+        citations.extend(tool_message.artifact or [])
+    return {"messages": messages, "citations": citations}
 
 
 def route_after_agent(state: AgentState) -> str:
