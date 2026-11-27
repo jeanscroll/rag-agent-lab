@@ -89,7 +89,10 @@ SYSTEM_PROMPT = (
     "Utilise search_docs pour toute question sur le contenu des documents, "
     "compute_days pour compter des jours ouvrés, et escalate_to_human pour "
     "transmettre une demande à un humain. Ne réponds jamais sur le contenu des "
-    "documents sans passer par search_docs."
+    "documents sans passer par search_docs. "
+    "Ne rapporte que ce que renvoient les outils : n'ajoute aucun délai, aucune "
+    "promesse, ni aucune action qu'un outil n'a pas effectuée. "
+    "Si un outil renvoie une erreur, dis-le simplement."
 )
 
 
