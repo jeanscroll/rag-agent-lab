@@ -18,6 +18,8 @@ Terminé quand : `uv run pytest` donne un score par critère, visible aussi dans
 import pytest
 
 
-@pytest.mark.skip(reason="À implémenter à l'étape 7")
+# xfail strict : tant que l'étape 7 n'est pas faite, la suite affiche « 1 xfailed »
+# (et non un « passed » trompeur). Une fois l'évaluation écrite, retirez ce marqueur.
+@pytest.mark.xfail(raises=NotImplementedError, strict=True, reason="À implémenter à l'étape 7")
 def test_reference_set() -> None:
     raise NotImplementedError

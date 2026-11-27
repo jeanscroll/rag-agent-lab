@@ -36,6 +36,11 @@ Lancer une étape : `uv run python -m lab.step1_basics`.
 |---|---|---|---|
 | 7 | `eval/questions.jsonl` + `tests/` | Jeu de questions-réponses de référence, pertinence de la recherche, fidélité aux sources | Un script note chaque réponse ; le score est enregistré dans Langfuse |
 
+## Limites connues
+
+- **Le filtre par équipe n'est pas un contrôle d'accès.** Dans l'API, `team` vient du client ; n'importe qui peut donc lire les documents d'une autre équipe. C'est acceptable pour un apprentissage en local, pas pour des données réelles. La version sérieuse demande une authentification (SSO / JWT) et des permissions issues de la source (SharePoint, Confluence), voir `step3_rag.py`.
+- Pas de Dockerfile ni de CI pour l'instant.
+
 Ensuite : Dockerfile de l'API, puis déploiement Azure (AI Foundry, AI Search) dans une seconde phase.
 
 ## Documentation officielle

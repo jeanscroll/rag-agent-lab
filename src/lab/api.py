@@ -19,4 +19,9 @@ from fastapi import FastAPI
 
 app = FastAPI(title="rag-agent-lab")
 
+# ATTENTION sécurité : le champ `team` de AskRequest est fourni par le client, donc
+# le filtre par équipe n'est PAS un contrôle d'accès. Tant qu'il n'y a pas d'authentification
+# (SSO / JWT), n'importe quel appelant peut lire les documents d'une autre équipe.
+# En production, `team` doit être déduit de l'identité authentifiée, jamais lu dans le corps de la requête.
+
 # TODO : modèles Pydantic et routes
