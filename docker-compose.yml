@@ -9,6 +9,22 @@ services:
       - "6024:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lab -d lab"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: .
+    env_file: .env          # clés Mistral / Langfuse, lues à l'exécution (jamais dans l'image)
+    environment:
+      DATABASE_URL: postgresql+psycopg://lab:lab@db:5432/lab   # hôte « db » dans le réseau Docker
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
 
 volumes:
   pgdata:
