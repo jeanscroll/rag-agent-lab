@@ -1,0 +1,54 @@
+# Bloc 2 : évaluation à chaque modification (non-régression).
+#
+# Consignes (à compléter là où il y a TODO) :
+# 1. Secrets du dépôt GitHub (Settings > Secrets and variables > Actions) :
+#    MISTRAL_API_KEY, LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_BASE_URL.
+# 2. Corpus : data/docs/ est ignoré par git. Pour la CI, versionnez un petit corpus PUBLIC
+#    (vos PDF CNIL / IGF / Sénat sont publics) dans eval/corpus/, ou téléchargez-les
+#    dans une étape dédiée. Jamais de document client.
+# 3. Base : le service pgvector ci-dessous remplace docker compose.
+# 4. Étapes : installer uv, uv sync, ingestion (étape 2), puis uv run pytest -s.
+# 5. Coût : chaque exécution appelle le modèle ~2 fois par question (réponse + juge).
+#    Déclenchez sur pull request et à la main, pas à chaque push sur toutes les branches.
+# 6. Bonus : taguez les traces avec le SHA du commit (LANGFUSE_RELEASE) pour comparer
+#    les versions dans Langfuse ; publiez le tableau des scores dans le résumé du job
+#    ($GITHUB_STEP_SUMMARY).
+#
+# Terminé quand : une pull request qui dégrade le prompt (ex. supprimer la consigne de
+# refus) fait échouer le job, et les scores du commit sont visibles dans Langfuse.
+
+name: eval
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: lab
+          POSTGRES_PASSWORD: lab
+          POSTGRES_DB: lab
+        ports:
+          - 6024:5432
+        options: >-
+          --health-cmd "pg_isready -U lab"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://lab:lab@localhost:6024/lab
+      MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+      LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+      LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+      LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
+      LANGFUSE_RELEASE: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+      # TODO : installer uv (action astral-sh/setup-uv), puis `uv sync`
+      # TODO : copier le corpus public vers data/docs/ et lancer l'ingestion (étape 2)
+      # TODO : `uv run pytest -s` et écrire le tableau dans $GITHUB_STEP_SUMMARY

@@ -18,6 +18,8 @@ dependencies = [
     "python-dotenv",
     "pypdf",
     "psycopg[binary]",
+    "mcp[cli]",                  # bloc 1 : serveur MCP (FastMCP) + inspecteur (mcp dev)
+    "langchain-mcp-adapters",    # bloc 1 : MultiServerMCPClient pour LangGraph
 ]
 
 [dependency-groups]
