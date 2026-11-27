@@ -17,15 +17,161 @@ Consignes :
 Équivalent Langflow : bloc Agent avec plusieurs Tools.
 Terminé quand : bon outil choisi 3 fois sur 3, traces visibles dans Langfuse
 (durée, coût, entrées / sorties de chaque outil).
+
+Lancer : uv run python -m lab.step4_tools
 """
+
+from datetime import date, timedelta
+
+from langchain_core.messages import (
+    AIMessage,
+    BaseMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
+from langchain_core.tools import tool
+from langchain_mistralai import ChatMistralAI
+from langfuse import get_client, observe
+from langfuse.langchain import CallbackHandler
+from pydantic import BaseModel
+
+from lab.config import settings
+from lab.step3_rag import build_rag_chain
+
+MAX_TOURS = 3
+
+
+@tool
+def search_docs(question: str, team: str) -> str:
+    """Cherche la réponse dans les documents internes de l'équipe indiquée.
+
+    Utilise cet outil pour toute question sur le contenu des documents
+    (recommandations de la CNIL, IA dans les administrations, missions, etc.).
+    Renvoie la réponse et ses sources.
+    """
+    answer = build_rag_chain(team).invoke({"question": question})
+    sources = "; ".join(f"{c.source}, p. {c.page}" for c in answer.citations) or "aucune"
+    return f"{answer.reponse}\nSources : {sources}"
+
+
+@tool
+def compute_days(start: str, end: str) -> str:
+    """Calcule le nombre de jours ouvrés (lundi à vendredi) entre deux dates.
+
+    Dates au format AAAA-MM-JJ. La date de début est exclue, la date de fin incluse.
+    Les jours fériés ne sont pas pris en compte.
+    Utilise cet outil pour toute question de délai ou de durée en jours ouvrés.
+    """
+    d0 = date.fromisoformat(start)
+    d1 = date.fromisoformat(end)
+    if d1 < d0:
+        raise ValueError("la date de fin est antérieure à la date de début")
+    jours = [d0 + timedelta(days=i) for i in range(1, (d1 - d0).days + 1)]
+    return str(sum(1 for j in jours if j.weekday() < 5))
+
+
+@tool
+def escalate_to_human(reason: str) -> str:
+    """Transmet la demande à un agent humain (simulation : crée un ticket).
+
+    Utilise cet outil quand la demande est sensible, qu'elle est une réclamation,
+    ou qu'elle ne peut pas être traitée automatiquement.
+    """
+    return "ticket créé"
+
+
+TOOLS = [search_docs, compute_days, escalate_to_human]
+TOOLS_BY_NAME = {t.name: t for t in TOOLS}
+
+SYSTEM_PROMPT = (
+    "Tu es un assistant interne, tu réponds en français. "
+    "Utilise search_docs pour toute question sur le contenu des documents, "
+    "compute_days pour compter des jours ouvrés, et escalate_to_human pour "
+    "transmettre une demande à un humain. Ne réponds jamais sur le contenu des "
+    "documents sans passer par search_docs."
+)
+
+
+class AgentResult(BaseModel):
+    answer: str
+    tool_calls: list[str]
+    trace_id: str | None = None
 
 
 def build_agent():
-    raise NotImplementedError
+    """Le modèle, avec les 3 outils liés (il peut répondre ou appeler un outil)."""
+    model = ChatMistralAI(
+        model=settings.chat_model,
+        api_key=settings.mistral_api_key,
+        temperature=0,
+    )
+    return model.bind_tools(TOOLS)
+
+
+def execute_tool(call: dict, team: str, config: dict) -> str:
+    """Exécute un appel d'outil demandé par le modèle, en renvoyant l'erreur au modèle si besoin."""
+    name = call["name"]
+    args = dict(call["args"])
+    if name == "search_docs":
+        # L'équipe vient de la requête, jamais du modèle : sinon il pourrait chercher ailleurs.
+        args["team"] = team
+    try:
+        return str(TOOLS_BY_NAME[name].invoke(args, config=config))
+    except Exception as e:  # noqa: BLE001 - voulu : le modèle reçoit l'erreur et peut corriger son appel
+        return f"Erreur de l'outil {name} : {e}"
+
+
+@observe(name="agent_run")
+def run_agent(agent, question: str, team: str) -> AgentResult:
+    """Une question = une trace Langfuse, avec tous les appels du modèle et des outils dedans."""
+    handler = CallbackHandler()
+    config = {"callbacks": [handler]}
+
+    messages: list[BaseMessage] = [SystemMessage(SYSTEM_PROMPT), HumanMessage(question)]
+    called: list[str] = []
+
+    for _ in range(MAX_TOURS):
+        ai: AIMessage = agent.invoke(messages, config=config)
+        messages.append(ai)
+        if not ai.tool_calls:
+            return AgentResult(
+                answer=ai.content,
+                tool_calls=called,
+                trace_id=get_client().get_current_trace_id(),
+            )
+        for call in ai.tool_calls:
+            called.append(call["name"])
+            result = execute_tool(call, team, config)
+            messages.append(ToolMessage(content=result, tool_call_id=call["id"]))
+
+    return AgentResult(
+        answer=f"(arrêt : {MAX_TOURS} tours atteints sans réponse finale)",
+        tool_calls=called,
+        trace_id=get_client().get_current_trace_id(),
+    )
+
+
+# (question, outil attendu) : une question par outil, comme demandé par la consigne.
+TESTS = [
+    ("Quelles recommandations la CNIL donne-t-elle pour les mots de passe ?", "search_docs"),
+    # Lundi 2026-03-02 -> vendredi 2026-03-20 : 14 jours ouvrés attendus.
+    ("Combien de jours ouvrés y a-t-il entre le 2026-03-02 et le 2026-03-20 ?", "compute_days"),
+    ("Je veux signaler une fuite de données clients : peux-tu transmettre à un humain ?", "escalate_to_human"),
+]
 
 
 def main() -> None:
-    raise NotImplementedError
+    agent = build_agent()
+    get_client()  # initialise le client Langfuse avant les appels
+    for question, attendu in TESTS:
+        result = run_agent(agent, question, "juridique")
+        ok = attendu in result.tool_calls
+        print(f"Q : {question}")
+        print(f"  outil attendu : {attendu} | appelés : {result.tool_calls} | {'OK' if ok else 'ÉCHEC'}")
+        print(f"  réponse : {result.answer}")
+        print(f"  trace   : {result.trace_id}\n")
+    get_client().flush()  # envoie les traces avant la fin du script
 
 
 if __name__ == "__main__":
