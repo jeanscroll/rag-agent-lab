@@ -1,0 +1,2 @@
+{"question": "Exemple : quelle est la durée de conservation des données ?", "team": "juridique", "expected_answer": "À compléter avec la bonne réponse", "expected_sources": ["fichier.pdf"], "type": "in_corpus"}
+{"question": "Exemple : quel temps fera-t-il demain ?", "team": "juridique", "expected_answer": "Je ne trouve pas cette information dans les documents", "expected_sources": [], "type": "out_of_corpus"}
