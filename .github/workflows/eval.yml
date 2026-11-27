@@ -49,6 +49,34 @@ jobs:
       LANGFUSE_RELEASE: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
-      # TODO : installer uv (action astral-sh/setup-uv), puis `uv sync`
-      # TODO : copier le corpus public vers data/docs/ et lancer l'ingestion (étape 2)
-      # TODO : `uv run pytest -s` et écrire le tableau dans $GITHUB_STEP_SUMMARY
+
+      - name: Installer uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Installer les dépendances
+        run: uv sync --locked
+
+      - name: Copier le corpus public et l'indexer
+        run: |
+          mkdir -p data/docs
+          cp -r eval/corpus/. data/docs/
+          uv run python -m lab.step2_ingest
+
+      - name: Évaluation (pytest)
+        shell: bash
+        run: |
+          set -o pipefail
+          uv run pytest -s 2>&1 | tee pytest.log
+
+      - name: Tableau des scores dans le résumé du job
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Évaluation rag-agent-lab"
+            echo '```'
+            cat pytest.log 2>/dev/null || echo "Pas de sortie pytest."
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
