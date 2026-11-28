@@ -22,7 +22,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import Runnable, RunnableLambda, RunnablePassthrough
 from pydantic import BaseModel, Field
 
-from lab.config import get_chat_model
+from lab.config import structured_chat_model
 from lab.step2_ingest import get_store
 
 K = 4
@@ -101,7 +101,7 @@ def build_rag_chain(team: str | None = None) -> Runnable:
         search_kwargs["filter"] = {"team": team}
     retriever = get_store().as_retriever(search_kwargs=search_kwargs)
 
-    llm = get_chat_model().with_structured_output(LlmAnswer)
+    llm = structured_chat_model(LlmAnswer)
 
     def generate(state: dict) -> LlmAnswer:
         # Aucun passage autorisé (hors corpus, ou autre équipe) : pas d'appel au modèle.

@@ -76,6 +76,15 @@ def get_chat_model(temperature: float = 0.0):
     )
 
 
+def structured_chat_model(schema):
+    """Modèle de chat qui renvoie un objet `schema`.
+
+    On force l'appel d'outil (function_calling) : le mode « JSON schema » par défaut
+    n'est pas respecté par le déploiement Mistral sur Foundry (il répond en texte libre).
+    """
+    return get_chat_model().with_structured_output(schema, method="function_calling")
+
+
 def get_judge_model():
     """Juge de l'évaluation : toujours le même modèle, quel que soit le fournisseur testé."""
     return ChatMistralAI(

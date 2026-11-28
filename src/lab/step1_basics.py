@@ -20,7 +20,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import Runnable
 from pydantic import BaseModel, Field
 
-from lab.config import get_chat_model
+from lab.config import structured_chat_model
 
 
 class Answer(BaseModel):
@@ -48,7 +48,7 @@ PROMPT = ChatPromptTemplate.from_messages(
 
 def build_chain() -> Runnable:
     """Retourne la chaîne prompt | modèle structuré."""
-    structured_model = get_chat_model().with_structured_output(Answer)
+    structured_model = structured_chat_model(Answer)
     return PROMPT | structured_model
 
 
