@@ -14,6 +14,10 @@ Terminé quand : `curl -X POST localhost:8000/ask -H "content-type: application/
 -d '{"question": "...", "team": "...", "thread_id": "t1"}'` renvoie réponse + citations,
 et une deuxième question dans le même thread garde le contexte.
 
+Étape 10 : l'identité ne vient plus du corps de la requête mais de l'en-tête X-User-Id
+(simulation d'Entra ID). Le champ `team` est ignoré : les droits viennent de l'utilisateur,
+et la recherche passe par Azure AI Search (security trimming).
+
 Ajout hors consigne : POST /ask/resume. Quand l'escalade est en pause (étape 5), le thread
 attend une confirmation : sans cette route, il ne peut jamais être repris via l'API.
 
@@ -21,6 +25,7 @@ Limites connues :
 - La mémoire des threads (InMemorySaver) vit dans le processus : un seul worker uvicorn,
   et elle disparaît au redémarrage. Le checkpointer Postgres est le bonus de l'étape 5.
 - Les citations sont celles du dernier passage par l'outil de recherche.
+- X-User-Id est une simulation : en production, l'identité vient d'un jeton signé (OAuth / Entra).
 """
 
 import json
@@ -31,7 +36,7 @@ from typing import Literal
 
 import httpx
 import psycopg
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from langchain_core.messages import HumanMessage
 from langfuse.langchain import CallbackHandler
@@ -40,14 +45,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from lab.config import settings
 from lab.step5_graph import build_graph
+from lab.step10_ai_search import USER_GROUPS
 
 app = FastAPI(title="rag-agent-lab")
-
-# ATTENTION sécurité : le champ `team` de AskRequest est fourni par le client, donc
-# le filtre par équipe n'est PAS un contrôle d'accès. Tant qu'il n'y a pas d'authentification
-# (SSO / JWT), n'importe quel appelant peut lire les documents d'une autre équipe.
-# En production, `team` doit être déduit de l'identité authentifiée, jamais lu dans le corps de la requête.
-# De même, un thread_id fourni par le client n'est pas protégé : n'importe qui peut reprendre un thread.
 
 # Erreurs qui signifient « modèle ou réseau indisponible » : elles deviennent des 503.
 MODEL_UNAVAILABLE = (httpx.HTTPError, TimeoutError, ConnectionError)
@@ -62,7 +62,6 @@ class AskRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     question: str = Field(min_length=1, max_length=2000)
-    team: str = Field(min_length=1, max_length=100)
     thread_id: str | None = Field(default=None, max_length=100)
 
 
@@ -91,6 +90,13 @@ def get_graph():
     return build_graph()
 
 
+def current_user(x_user_id: str | None = Header(default=None)) -> str:
+    """Identité de la requête : l'en-tête X-User-Id, vérifié contre les utilisateurs connus."""
+    if not x_user_id or x_user_id not in USER_GROUPS:
+        raise HTTPException(status_code=401, detail="Utilisateur inconnu ou non authentifié.")
+    return x_user_id
+
+
 def _config(thread_id: str) -> dict:
     return {
         "configurable": {"thread_id": thread_id},
@@ -98,9 +104,20 @@ def _config(thread_id: str) -> dict:
     }
 
 
+def _state_config(thread_id: str) -> dict:
+    return {"configurable": {"thread_id": thread_id}}
+
+
+def _check_owner(graph, thread_id: str, user_id: str) -> None:
+    """Un thread n'est utilisable que par l'utilisateur qui l'a créé."""
+    owner = graph.get_state(_state_config(thread_id)).values.get("user_id")
+    if owner and owner != user_id:
+        raise HTTPException(status_code=403, detail="Ce thread appartient à un autre utilisateur.")
+
+
 def _awaiting(graph, thread_id: str) -> bool:
     """Vrai si le thread est en pause, en attente de la confirmation d'une escalade."""
-    return len(graph.get_state({"configurable": {"thread_id": thread_id}}).interrupts) > 0
+    return len(graph.get_state(_state_config(thread_id)).interrupts) > 0
 
 
 def _dedupe(citations: list[dict]) -> list[Citation]:
@@ -163,17 +180,19 @@ def health() -> dict:
 
 
 @app.post("/ask", response_model=AskResponse)
-def ask(req: AskRequest) -> AskResponse:
+def ask(req: AskRequest, user_id: str = Depends(current_user)) -> AskResponse:
     graph = get_graph()
     thread_id = req.thread_id or uuid.uuid4().hex
-    inputs = {"messages": [HumanMessage(req.question)], "team": req.team, "citations": []}
+    _check_owner(graph, thread_id, user_id)
+    inputs = {"messages": [HumanMessage(req.question)], "user_id": user_id, "citations": []}
     result = _call_model(lambda: graph.invoke(inputs, _config(thread_id)))
     return _to_response(graph, thread_id, result)
 
 
 @app.post("/ask/resume", response_model=AskResponse)
-def resume(req: ResumeRequest) -> AskResponse:
+def resume(req: ResumeRequest, user_id: str = Depends(current_user)) -> AskResponse:
     graph = get_graph()
+    _check_owner(graph, req.thread_id, user_id)
     if not _awaiting(graph, req.thread_id):
         raise HTTPException(status_code=409, detail="Aucune confirmation en attente pour ce thread.")
     result = _call_model(lambda: graph.invoke(Command(resume=req.decision), _config(req.thread_id)))
@@ -181,17 +200,18 @@ def resume(req: ResumeRequest) -> AskResponse:
 
 
 @app.post("/ask/stream")
-def ask_stream(req: AskRequest) -> StreamingResponse:
+def ask_stream(req: AskRequest, user_id: str = Depends(current_user)) -> StreamingResponse:
     graph = get_graph()
     thread_id = req.thread_id or uuid.uuid4().hex
-    inputs = {"messages": [HumanMessage(req.question)], "team": req.team, "citations": []}
+    _check_owner(graph, thread_id, user_id)
+    inputs = {"messages": [HumanMessage(req.question)], "user_id": user_id, "citations": []}
 
     def events() -> Iterator[str]:
         try:
             for update in graph.stream(inputs, _config(thread_id), stream_mode="updates"):
                 for node, values in update.items():
                     yield _sse(node, _summarize(node, values))
-            state = graph.get_state({"configurable": {"thread_id": thread_id}})
+            state = graph.get_state(_state_config(thread_id))
             final = _to_response(graph, thread_id, state.values)
             yield _sse("done", final.model_dump())
         except MODEL_UNAVAILABLE:

@@ -232,26 +232,32 @@ def search(question: str, user_id: str, k: int = 4) -> list[dict]:
             "page": r["page"],
             "extrait": r["content"][:300],
             "contenu": r["content"],
+            "team": r["team"],
             "score": r.get("@search.reranker_score") or r["@search.score"],
         }
         for r in results
     ]
 
 
-def retrieve_docs(question: str, team: str, k: int = 4) -> list[Document]:
-    """Passages accessibles à l'utilisateur représentatif de l'équipe, au format Document."""
+def retrieve_docs_for_user(question: str, user_id: str, k: int = 4) -> list[Document]:
+    """Passages accessibles à cet utilisateur, au format Document (droits appliqués par search())."""
     return [
         Document(
             page_content=r["contenu"],
-            metadata={"source": r["source"], "page": r["page"], "team": team},
+            metadata={"source": r["source"], "page": r["page"], "team": r["team"]},
         )
-        for r in search(question, TEAM_USER[team], k=k)
+        for r in search(question, user_id, k=k)
     ]
 
 
-def answer(question: str, team: str) -> RagAnswer:
-    """Même chaîne que l'étape 3, mais la recherche passe par AI Search et ses droits."""
-    docs = retrieve_docs(question, team)
+def retrieve_docs(question: str, team: str, k: int = 4) -> list[Document]:
+    """Passages accessibles à l'utilisateur représentatif de l'équipe (évaluation)."""
+    return retrieve_docs_for_user(question, TEAM_USER[team], k=k)
+
+
+def answer_for_user(question: str, user_id: str) -> RagAnswer:
+    """Réponse à partir des seuls passages accessibles à cet utilisateur (identité, pas équipe)."""
+    docs = retrieve_docs_for_user(question, user_id)
     if not docs:
         return RagAnswer(reponse=REFUSAL, citations=[])
     llm_out: LlmAnswer = (PROMPT | structured_chat_model(LlmAnswer)).invoke(
@@ -260,15 +266,6 @@ def answer(question: str, team: str) -> RagAnswer:
     return RagAnswer(reponse=llm_out.reponse, citations=build_citations(docs, llm_out.numeros))
 
 
-def main() -> None:
-    create_index()
-    ingest()
-    question = "Quelles recommandations la CNIL donne-t-elle pour les mots de passe ?"
-    for user in ("bob", "carla"):
-        print(f"\n{user} ({user_groups(user)}) :")
-        for r in search(question, user, k=3):
-            print(f"  - {r['source']} p.{r['page']} score={r['score']:.2f}")
-
-
-if __name__ == "__main__":
-    main()
+def answer(question: str, team: str) -> RagAnswer:
+    """Évaluation : même chaîne, avec l'utilisateur représentatif de l'équipe."""
+    return answer_for_user(question, TEAM_USER[team])
