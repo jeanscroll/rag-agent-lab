@@ -24,16 +24,16 @@ Lancer : uv run pytest -s   (-s affiche le tableau des scores)
 """
 
 import json
+import time
 from pathlib import Path
 
 import pytest
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_mistralai import ChatMistralAI
 from langfuse import get_client, observe
 from langfuse.langchain import CallbackHandler
 from pydantic import BaseModel, Field
 
-from lab.config import settings
+from lab.config import get_judge_model, settings
 from lab.step2_ingest import get_store
 from lab.step3_rag import K, RagAnswer, build_rag_chain, format_context
 
@@ -76,6 +76,7 @@ class Result(BaseModel):
     scores: dict[str, float | None]
     justification: str
     trace_id: str | None = None
+    latency: float = 0.0  # secondes, appel du RAG seul
 
 
 def load_questions() -> list[dict]:
@@ -86,11 +87,7 @@ def load_questions() -> list[dict]:
 def judge(question: str, team: str, answer: str) -> Verdict:
     """Second appel au modèle : note la fidélité de la réponse aux passages de l'équipe."""
     passages = get_store().similarity_search(question, k=K, filter={"team": team})
-    model = ChatMistralAI(
-        model=settings.chat_model,
-        api_key=settings.mistral_api_key,
-        temperature=0,
-    ).with_structured_output(Verdict)
+    model = get_judge_model().with_structured_output(Verdict)
     chain = JUDGE_PROMPT | model
     return chain.invoke(
         {"question": question, "context": format_context(passages), "answer": answer},
@@ -103,10 +100,12 @@ def evaluate(q: dict) -> Result:
     langfuse = get_client()
     team = q["team"]
     chain = build_rag_chain(team)
+    start = time.perf_counter()
     answer: RagAnswer = chain.invoke(
         {"question": q["question"]},
         config={"callbacks": [CallbackHandler()]},
     )
+    latency = time.perf_counter() - start
     trace_id = langfuse.get_current_trace_id()
 
     sources = [c.source for c in answer.citations]
@@ -142,6 +141,7 @@ def evaluate(q: dict) -> Result:
         scores=scores,
         justification=verdict.justification,
         trace_id=trace_id,
+        latency=latency,
     )
 
 
@@ -165,6 +165,8 @@ def print_table(results: list[Result]) -> None:
         m = mean(results, critere)
         label = "n/a" if m is None else f"{m:.2f}"
         print(f"moyenne {critere:10} : {label:>5}   (seuil {seuil:.2f})")
+    lat = sum(r.latency for r in results) / len(results)
+    print(f"latence moyenne RAG : {lat:.2f} s  (fournisseur : {settings.llm_provider})")
     print("=" * 100)
 
 

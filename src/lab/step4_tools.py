@@ -31,12 +31,11 @@ from langchain_core.messages import (
     ToolMessage,
 )
 from langchain_core.tools import tool
-from langchain_mistralai import ChatMistralAI
 from langfuse import get_client, observe
 from langfuse.langchain import CallbackHandler
 from pydantic import BaseModel
 
-from lab.config import settings
+from lab.config import get_chat_model
 from lab.step3_rag import build_rag_chain
 
 MAX_TOURS = 3
@@ -107,12 +106,7 @@ class AgentResult(BaseModel):
 
 def build_agent():
     """Le modèle, avec les 3 outils liés (il peut répondre ou appeler un outil)."""
-    model = ChatMistralAI(
-        model=settings.chat_model,
-        api_key=settings.mistral_api_key,
-        temperature=0,
-    )
-    return model.bind_tools(TOOLS)
+    return get_chat_model().bind_tools(TOOLS)
 
 
 def execute_tool(call: dict, team: str, config: dict) -> ToolMessage:
