@@ -161,6 +161,7 @@ def ingest(batch_size: int = 16) -> int:
     embeddings = get_embeddings()
     client = _search_client()
     total = 0
+    failed: list[tuple[str, str | None]] = []
     for start in range(0, len(chunks), batch_size):
         batch = chunks[start : start + batch_size]
         vectors = embeddings.embed_documents([c.page_content for c in batch])
@@ -169,7 +170,7 @@ def ingest(batch_size: int = 16) -> int:
             source = chunk.metadata["source"]
             team = chunk.metadata["team"]
             # Clé stable : relancer l'ingestion met à jour les mêmes passages, sans doublon.
-            key = uuid.uuid5(uuid.NAMESPACE_URL, f"{source}|{chunk.metadata['start_index']}")
+            key = uuid.uuid5(uuid.NAMESPACE_URL, f"{source}|{chunk.metadata['page']}|{chunk.metadata['start_index']}")
             docs.append(
                 {
                     "id": key.hex,
@@ -181,9 +182,16 @@ def ingest(batch_size: int = 16) -> int:
                     "group_ids": sorted({team, *SHARED_GROUPS.get(source, [])}),
                 }
             )
-        client.upload_documents(documents=docs)
-        total += len(docs)
-    print(f"{total} passages envoyés dans « {settings.azure_search_index} ».")
+        # Le SDK ne lève pas d'exception pour un document refusé : il faut lire chaque résultat.
+        for result in client.upload_documents(documents=docs):
+            if result.succeeded:
+                total += 1
+            else:
+                failed.append((result.key, result.error_message))
+    print(f"{total} passages indexés dans « {settings.azure_search_index} »."
+          f" {len(failed)} échec(s).")
+    for key, message in failed[:5]:
+        print(f"  échec {key} : {message}")
     return total
 
 
