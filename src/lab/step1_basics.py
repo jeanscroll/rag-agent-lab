@@ -35,7 +35,9 @@ class Answer(BaseModel):
 
 SYSTEM_PROMPT = (
     "Tu es un assistant pédagogique et précis. Réponds toujours en français. "
-    "Si tu n'es pas sûr de ta réponse, baisse la confiance en conséquence."
+    "Si tu n'es pas sûr de ta réponse, baisse la confiance en conséquence. "
+    "Réponds en JSON avec les clés « reponse » (texte), « confiance » (nombre entre 0 et 1) "
+    "et « sujets » (liste de textes)."
 )
 
 PROMPT = ChatPromptTemplate.from_messages(

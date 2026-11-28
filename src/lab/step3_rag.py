@@ -58,7 +58,9 @@ SYSTEM_PROMPT = (
     "Tu réponds en français, UNIQUEMENT à partir du contexte fourni. "
     "Cite dans ta réponse les passages utilisés avec leur numéro [n]. "
     f"Si le contexte ne contient pas la réponse, réponds exactement : « {REFUSAL} » "
-    "et renvoie une liste vide de numéros."
+    "et renvoie une liste vide de numéros. "
+    "Réponds en JSON avec les clés « reponse » (texte) et « numeros » (liste d'entiers : "
+    "les numéros des passages utilisés)."
 )
 
 PROMPT = ChatPromptTemplate.from_messages(

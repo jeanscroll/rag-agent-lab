@@ -79,10 +79,12 @@ def get_chat_model(temperature: float = 0.0):
 def structured_chat_model(schema):
     """Modèle de chat qui renvoie un objet `schema`.
 
-    On force l'appel d'outil (function_calling) : le mode « JSON schema » par défaut
-    n'est pas respecté par le déploiement Mistral sur Foundry (il répond en texte libre).
+    Mistral sur Foundry n'accepte ni le mode JSON schema, ni l'appel d'outil (erreur 400) :
+    on utilise le mode JSON. Les autres fournisseurs gardent l'appel d'outil.
+    Les prompts doivent alors demander explicitement un JSON avec les bonnes clés.
     """
-    return get_chat_model().with_structured_output(schema, method="function_calling")
+    method = "json_mode" if settings.llm_provider == "foundry-mistral" else "function_calling"
+    return get_chat_model().with_structured_output(schema, method=method)
 
 
 def get_judge_model():
