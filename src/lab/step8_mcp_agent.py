@@ -44,7 +44,6 @@ from langchain_core.messages import (
 from langchain_core.runnables import RunnableConfig
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_mcp_adapters.tools import load_mcp_tools
-from langchain_mistralai import ChatMistralAI
 from langfuse import get_client
 from langfuse.langchain import CallbackHandler
 from langgraph.checkpoint.memory import InMemorySaver
@@ -52,7 +51,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.types import Command, interrupt
 
-from lab.config import settings
+from lab.config import get_chat_model
 from lab.step4_tools import SYSTEM_PROMPT, compute_days, escalate_to_human
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -85,11 +84,7 @@ def build_graph(mcp_tools: list):
     """Graphe de l'étape 5, avec search_docs et list_teams venant du serveur MCP."""
     tools = [*mcp_tools, compute_days, escalate_to_human]
     tools_by_name = {t.name: t for t in tools}
-    model = ChatMistralAI(
-        model=settings.chat_model,
-        api_key=settings.mistral_api_key,
-        temperature=0,
-    ).bind_tools(tools)
+    model = get_chat_model().bind_tools(tools)
 
     async def agent_node(state: AgentState, config: RunnableConfig) -> dict:
         response = await model.ainvoke([SystemMessage(SYSTEM_PROMPT), *state["messages"]], config)

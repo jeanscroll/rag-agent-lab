@@ -20,10 +20,9 @@ Réflexion (pour les entretiens) : ce filtre par équipe est la version simple d
 from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import Runnable, RunnableLambda, RunnablePassthrough
-from langchain_mistralai import ChatMistralAI
 from pydantic import BaseModel, Field
 
-from lab.config import settings
+from lab.config import get_chat_model
 from lab.step2_ingest import get_store
 
 K = 4
@@ -102,11 +101,7 @@ def build_rag_chain(team: str | None = None) -> Runnable:
         search_kwargs["filter"] = {"team": team}
     retriever = get_store().as_retriever(search_kwargs=search_kwargs)
 
-    llm = ChatMistralAI(
-        model=settings.chat_model,
-        api_key=settings.mistral_api_key,
-        temperature=0,
-    ).with_structured_output(LlmAnswer)
+    llm = get_chat_model().with_structured_output(LlmAnswer)
 
     def generate(state: dict) -> LlmAnswer:
         # Aucun passage autorisé (hors corpus, ou autre équipe) : pas d'appel au modèle.

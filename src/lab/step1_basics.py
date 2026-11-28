@@ -18,10 +18,9 @@ Bonus : comparez `mistral-small-latest` et `mistral-large-latest` (qualité, lat
 
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import Runnable
-from langchain_mistralai import ChatMistralAI
 from pydantic import BaseModel, Field
 
-from lab.config import settings
+from lab.config import get_chat_model
 
 
 class Answer(BaseModel):
@@ -49,12 +48,7 @@ PROMPT = ChatPromptTemplate.from_messages(
 
 def build_chain() -> Runnable:
     """Retourne la chaîne prompt | modèle structuré."""
-    model = ChatMistralAI(
-        model=settings.chat_model,
-        api_key=settings.mistral_api_key,
-        temperature=0,
-    )
-    structured_model = model.with_structured_output(Answer)
+    structured_model = get_chat_model().with_structured_output(Answer)
     return PROMPT | structured_model
 
 

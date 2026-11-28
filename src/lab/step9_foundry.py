@@ -21,13 +21,16 @@ Réflexion (entretiens) : quel modèle choisiriez-vous pour 1 000 utilisateurs, 
 """
 
 
-def get_chat_model():
-    """Retourne le modèle de chat selon settings.llm_provider."""
-    raise NotImplementedError
-
-
 def main() -> None:
-    raise NotImplementedError
+    """Fournisseur actif pour les étapes 1 à 8 : choisi par LLM_PROVIDER dans .env.
+
+    La fonction get_chat_model() vit dans lab.config : toutes les étapes l'utilisent.
+    Pour comparer les 3 fournisseurs, lancez les tests avec LLM_PROVIDER=... (voir README).
+    """
+    from lab.config import settings
+
+    print(f"Fournisseur actif : {settings.llm_provider}")
+    print("Comparaison : uv run pytest -s, une fois par fournisseur.")
 
 
 if __name__ == "__main__":

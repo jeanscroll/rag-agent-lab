@@ -4,11 +4,18 @@ Les autres modules importent `settings` et ne lisent jamais os.environ directeme
 
 Le .env est cherché à la racine du projet (et non dans le répertoire courant), pour
 que `uv run` fonctionne depuis n'importe quel sous-dossier.
+
+Choix du modèle de chat : LLM_PROVIDER = mistral | foundry-openai | foundry-mistral.
+get_chat_model() est utilisée partout ; get_judge_model() reste fixe (juge de l'évaluation).
 """
 
 from pathlib import Path
+from typing import Literal
 
+from azure.identity import DefaultAzureCredential
 from dotenv import load_dotenv
+from langchain_azure_ai.chat_models import AzureAIOpenAIApiChatModel
+from langchain_mistralai import ChatMistralAI
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -23,12 +30,20 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ENV_FILE, extra="ignore")
 
     # Obligatoire : sans clé, l'import échoue tout de suite avec un message clair.
+    # Gardée même avec Foundry : les embeddings restent sur mistral-embed.
     mistral_api_key: str = Field(..., min_length=1)
     chat_model: str = "mistral-small-latest"
     embedding_model: str = "mistral-embed"
     embedding_size: int = 1024
     database_url: str = "postgresql+psycopg://lab:lab@localhost:6024/lab"
     vector_table: str = "documents"
+
+    # Fournisseur du modèle de chat (étapes 1 à 8). Le juge de l'évaluation n'en dépend pas.
+    llm_provider: Literal["mistral", "foundry-openai", "foundry-mistral"] = "mistral"
+    # Foundry : authentification par `az login` (rôle « Azure AI Developer »), sans clé.
+    azure_ai_project_endpoint: str = ""
+    azure_chat_deployment: str = "gpt-5-mini"            # déploiement OpenAI (provider foundry-openai)
+    azure_mistral_deployment: str = "mistral-small-2503"  # déploiement Mistral (provider foundry-mistral)
 
     # Langfuse : lus aussi par le SDK via os.environ ; déclarés ici pour la validation et la doc.
     langfuse_public_key: str = ""
@@ -37,3 +52,34 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def get_chat_model(temperature: float = 0.0):
+    """Modèle de chat du fournisseur choisi (settings.llm_provider)."""
+    if settings.llm_provider == "mistral":
+        return ChatMistralAI(
+            model=settings.chat_model,
+            api_key=settings.mistral_api_key,
+            temperature=temperature,
+        )
+    foundry_kwargs = {
+        "project_endpoint": settings.azure_ai_project_endpoint,
+        "credential": DefaultAzureCredential(),
+    }
+    if settings.llm_provider == "foundry-openai":
+        # gpt-5-mini est un modèle de raisonnement : il n'accepte pas de température.
+        return AzureAIOpenAIApiChatModel(model=settings.azure_chat_deployment, **foundry_kwargs)
+    return AzureAIOpenAIApiChatModel(
+        model=settings.azure_mistral_deployment,
+        temperature=temperature,
+        **foundry_kwargs,
+    )
+
+
+def get_judge_model():
+    """Juge de l'évaluation : toujours le même modèle, quel que soit le fournisseur testé."""
+    return ChatMistralAI(
+        model=settings.chat_model,
+        api_key=settings.mistral_api_key,
+        temperature=0,
+    )
