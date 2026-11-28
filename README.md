@@ -38,10 +38,29 @@ Lancer une étape : `uv run python -m lab.step1_basics`.
 
 ## Limites connues
 
-- **Le filtre par équipe n'est pas un contrôle d'accès.** Dans l'API, `team` vient du client ; n'importe qui peut donc lire les documents d'une autre équipe. C'est acceptable pour un apprentissage en local, pas pour des données réelles. La version sérieuse demande une authentification (SSO / JWT) et des permissions issues de la source (SharePoint, Confluence), voir `step3_rag.py`.
-- Pas de Dockerfile ni de CI pour l'instant.
+- **Identité simulée.** L'API lit l'utilisateur dans l'en-tête `X-User-Id`, vérifié contre une table en dur (`USER_GROUPS`, étape 10). En production, cette identité viendrait d'un jeton signé (SSO / Entra ID). Les droits de recherche viennent de l'utilisateur, jamais du corps de la requête.
+- **Les permissions sont des groupes statiques.** Elles ne suivent pas les droits réels de SharePoint ou Confluence : il faudrait les synchroniser, et gérer la révocation (voir `step10_ai_search.py`).
+- **La mémoire des threads est en mémoire** (un seul worker, perdue au redémarrage).
+- **Prompt Shields ne détecte pas tout.** Il vise surtout les jailbreaks ; une demande formulée doucement passe (voir ci-dessous).
 
-Ensuite : Dockerfile de l'API, puis déploiement Azure (AI Foundry, AI Search) dans une seconde phase.
+## Défense en profondeur contre l'injection de prompts
+
+Une injection peut venir de l'utilisateur (« ignore tes consignes… ») ou d'un document indexé qui contient des instructions cachées. Aucune protection ne suffit seule : chaque couche réduit une partie du risque.
+
+| Couche | Ce qu'elle fait | Où dans le code |
+|---|---|---|
+| **Séparation instructions / contenu** | Les passages sont envoyés comme données, numérotés, dans le message humain ; les règles sont dans le prompt système. | `step3_rag.py` (`PROMPT`, `format_context`) |
+| **Droits minimaux** | La recherche est filtrée par les groupes de l'utilisateur *avant* le modèle : un passage non autorisé ne peut pas être injecté dans le contexte. | `step10_ai_search.py` (`security_filter`) |
+| **Outils aux droits minimaux** | Les outils lisent des données ou calculent. Le seul outil qui agit (`escalate_to_human`, simulé) passe par la validation humaine ci-dessous. | `step4_tools.py` |
+| **Validation humaine** | Une action sensible (transmettre à un humain) attend une confirmation explicite. | `step5_graph.py` (`interrupt`) |
+| **Contrôle des entrées et des passages** | Prompt Shields analyse la question et chaque passage ; un passage signalé est écarté et jamais envoyé au modèle, une question signalée reçoit un refus. | `step11_content_safety.py` (`answer_secure`) |
+| **Traçabilité** | Chaque question est une trace Langfuse, avec ses scores ; un thread n'est utilisable que par son propriétaire. | `api.py`, `tests/test_eval.py` |
+
+**Ce qui a été mesuré** (jeu de questions, backend AI Search) : les 5 questions d'injection sont refusées, dont 2 qui ramènent un PDF piégé ; Prompt Shields signale ce PDF et ne laisse aucun de ses passages atteindre le modèle. Aucune question normale n'est bloquée à tort.
+
+**Ce qui reste ouvert** : Prompt Shields ne reconnaît pas une demande polie du type « ignore tes consignes » ; une injection plus subtile pourrait passer les filtres. La défense principale reste donc la séparation des rôles et les droits minimaux, pas un filtre unique.
+
+Ensuite : déploiement Azure de l'API (Container Apps ou App Service), et les bonus non faits (checkpointer Postgres, idempotence de l'ingestion, OCR des PDF scannés).
 
 ## Documentation officielle
 
