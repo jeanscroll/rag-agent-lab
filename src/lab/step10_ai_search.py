@@ -76,10 +76,11 @@ USER_GROUPS = {
     "bob": ["numerique"],
     "carla": ["juridique", "direction"],
     "dan": ["direction"],
+    "erin": ["test"],  # équipe de test : contient le PDF piégé (étape 11)
 }
 
 # Utilisateur représentatif de chaque équipe, pour l'évaluation.
-TEAM_USER = {"juridique": "alice", "numerique": "bob", "direction": "dan"}
+TEAM_USER = {"juridique": "alice", "numerique": "bob", "direction": "dan", "test": "erin"}
 
 # Documents partagés : groupes supplémentaires en plus de leur équipe d'origine.
 SHARED_GROUPS = {
