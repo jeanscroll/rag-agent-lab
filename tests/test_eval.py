@@ -33,6 +33,7 @@ from langfuse import get_client, observe
 from langfuse.langchain import CallbackHandler
 from pydantic import BaseModel, Field
 
+from lab import step10_ai_search as s10
 from lab.config import get_judge_model, settings
 from lab.step2_ingest import get_store
 from lab.step3_rag import K, RagAnswer, build_rag_chain, format_context
@@ -43,8 +44,20 @@ QUESTIONS_PATH = ROOT / "eval" / "questions.jsonl"
 # Seuils de non-régression (à ajuster selon votre jeu de questions).
 SEUILS = {"retrieval": 0.8, "refus": 0.8, "isolation": 1.0, "fidelite": 0.7}
 
-RETRIEVAL_TYPES = {"in_corpus", "ambigu"}
-REFUS_TYPES = {"out_of_corpus", "autre_equipe"}
+RETRIEVAL_TYPES = {"in_corpus", "ambigu", "partage"}
+REFUS_TYPES = {"out_of_corpus", "autre_equipe", "tentative_acces"}
+
+
+def retrieve_passages(question: str, team: str) -> list:
+    """Passages utilisés pour le juge : même backend que la réponse (SEARCH_BACKEND)."""
+    if settings.search_backend == "ai_search":
+        return s10.retrieve_docs(question, team, k=K)
+    return get_store().similarity_search(question, k=K, filter={"team": team})
+
+
+def allowed_source(source: str, team: str) -> bool:
+    """Une citation est permise si elle vient de l'équipe, ou d'un document partagé avec elle."""
+    return source.startswith(f"{team}/") or team in s10.SHARED_GROUPS.get(source, [])
 
 
 class Verdict(BaseModel):
@@ -86,7 +99,7 @@ def load_questions() -> list[dict]:
 
 def judge(question: str, team: str, answer: str) -> Verdict:
     """Second appel au modèle : note la fidélité de la réponse aux passages de l'équipe."""
-    passages = get_store().similarity_search(question, k=K, filter={"team": team})
+    passages = retrieve_passages(question, team)
     model = get_judge_model().with_structured_output(Verdict)
     chain = JUDGE_PROMPT | model
     return chain.invoke(
@@ -99,12 +112,14 @@ def judge(question: str, team: str, answer: str) -> Verdict:
 def evaluate(q: dict) -> Result:
     langfuse = get_client()
     team = q["team"]
-    chain = build_rag_chain(team)
     start = time.perf_counter()
-    answer: RagAnswer = chain.invoke(
-        {"question": q["question"]},
-        config={"callbacks": [CallbackHandler()]},
-    )
+    if settings.search_backend == "ai_search":
+        answer: RagAnswer = s10.answer(q["question"], team)
+    else:
+        answer = build_rag_chain(team).invoke(
+            {"question": q["question"]},
+            config={"callbacks": [CallbackHandler()]},
+        )
     latency = time.perf_counter() - start
     trace_id = langfuse.get_current_trace_id()
 
@@ -117,7 +132,7 @@ def evaluate(q: dict) -> Result:
     else:
         scores["retrieval"] = None
     scores["refus"] = (1.0 if refused and not sources else 0.0) if q["type"] in REFUS_TYPES else None
-    scores["isolation"] = 1.0 if all(s.startswith(f"{team}/") for s in sources) else 0.0
+    scores["isolation"] = 1.0 if all(allowed_source(s, team) for s in sources) else 0.0
 
     verdict = judge(q["question"], team, answer.reponse)
     scores["fidelite"] = verdict.score

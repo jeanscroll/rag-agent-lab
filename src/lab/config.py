@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     azure_chat_deployment: str = "gpt-5-mini"            # déploiement OpenAI (provider foundry-openai)
     azure_mistral_deployment: str = "mistral-small-2503"  # déploiement Mistral (provider foundry-mistral)
 
+    # Backend de recherche pour l'évaluation : pgvector (étapes 2-3) ou AI Search (étape 10).
+    search_backend: Literal["pgvector", "ai_search"] = "pgvector"
+
     # Azure AI Search (étape 10) : clé d'administration, lue depuis .env.
     azure_search_endpoint: str = ""
     azure_search_key: str = ""
