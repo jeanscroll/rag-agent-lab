@@ -53,9 +53,18 @@ from azure.search.documents.indexes.models import (
     VectorSearchProfile,
 )
 from azure.search.documents.models import QueryType, VectorFilterMode, VectorizedQuery
+from langchain_core.documents import Document
 
-from lab.config import settings
+from lab.config import settings, structured_chat_model
 from lab.step2_ingest import DOCS_DIR, get_embeddings, load_documents, split_documents
+from lab.step3_rag import (
+    PROMPT,
+    REFUSAL,
+    LlmAnswer,
+    RagAnswer,
+    build_citations,
+    format_context,
+)
 
 SEMANTIC_CONFIG = "sem"
 VECTOR_PROFILE = "hnsw-profile"
@@ -66,7 +75,11 @@ USER_GROUPS = {
     "alice": ["juridique"],
     "bob": ["numerique"],
     "carla": ["juridique", "direction"],
+    "dan": ["direction"],
 }
+
+# Utilisateur représentatif de chaque équipe, pour l'évaluation.
+TEAM_USER = {"juridique": "alice", "numerique": "bob", "direction": "dan"}
 
 # Documents partagés : groupes supplémentaires en plus de leur équipe d'origine.
 SHARED_GROUPS = {
@@ -148,6 +161,7 @@ def ingest(batch_size: int = 16) -> int:
     embeddings = get_embeddings()
     client = _search_client()
     total = 0
+    failed: list[tuple[str, str | None]] = []
     for start in range(0, len(chunks), batch_size):
         batch = chunks[start : start + batch_size]
         vectors = embeddings.embed_documents([c.page_content for c in batch])
@@ -156,7 +170,7 @@ def ingest(batch_size: int = 16) -> int:
             source = chunk.metadata["source"]
             team = chunk.metadata["team"]
             # Clé stable : relancer l'ingestion met à jour les mêmes passages, sans doublon.
-            key = uuid.uuid5(uuid.NAMESPACE_URL, f"{source}|{chunk.metadata['start_index']}")
+            key = uuid.uuid5(uuid.NAMESPACE_URL, f"{source}|{chunk.metadata['page']}|{chunk.metadata['start_index']}")
             docs.append(
                 {
                     "id": key.hex,
@@ -168,9 +182,16 @@ def ingest(batch_size: int = 16) -> int:
                     "group_ids": sorted({team, *SHARED_GROUPS.get(source, [])}),
                 }
             )
-        client.upload_documents(documents=docs)
-        total += len(docs)
-    print(f"{total} passages envoyés dans « {settings.azure_search_index} ».")
+        # Le SDK ne lève pas d'exception pour un document refusé : il faut lire chaque résultat.
+        for result in client.upload_documents(documents=docs):
+            if result.succeeded:
+                total += 1
+            else:
+                failed.append((result.key, result.error_message))
+    print(f"{total} passages indexés dans « {settings.azure_search_index} »."
+          f" {len(failed)} échec(s).")
+    for key, message in failed[:5]:
+        print(f"  échec {key} : {message}")
     return total
 
 
@@ -210,10 +231,33 @@ def search(question: str, user_id: str, k: int = 4) -> list[dict]:
             "source": r["source"],
             "page": r["page"],
             "extrait": r["content"][:300],
+            "contenu": r["content"],
             "score": r.get("@search.reranker_score") or r["@search.score"],
         }
         for r in results
     ]
+
+
+def retrieve_docs(question: str, team: str, k: int = 4) -> list[Document]:
+    """Passages accessibles à l'utilisateur représentatif de l'équipe, au format Document."""
+    return [
+        Document(
+            page_content=r["contenu"],
+            metadata={"source": r["source"], "page": r["page"], "team": team},
+        )
+        for r in search(question, TEAM_USER[team], k=k)
+    ]
+
+
+def answer(question: str, team: str) -> RagAnswer:
+    """Même chaîne que l'étape 3, mais la recherche passe par AI Search et ses droits."""
+    docs = retrieve_docs(question, team)
+    if not docs:
+        return RagAnswer(reponse=REFUSAL, citations=[])
+    llm_out: LlmAnswer = (PROMPT | structured_chat_model(LlmAnswer)).invoke(
+        {"context": format_context(docs), "question": question}
+    )
+    return RagAnswer(reponse=llm_out.reponse, citations=build_citations(docs, llm_out.numeros))
 
 
 def main() -> None:
