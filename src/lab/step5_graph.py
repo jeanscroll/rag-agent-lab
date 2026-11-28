@@ -51,7 +51,7 @@ APPROBATIONS = {"oui", "yes", "ok", "true"}
 
 class AgentState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
-    team: str
+    user_id: str  # utilisateur authentifié : détermine les droits de recherche
     # Citations des recherches du dernier passage dans "tools" (remplacées à chaque fois).
     citations: list[dict]
 
@@ -90,7 +90,7 @@ def tools_node(state: AgentState, config: RunnableConfig) -> dict:
                 )
             )
             continue
-        tool_message = execute_tool(call, state["team"], config)
+        tool_message = execute_tool(call, state["user_id"], config)
         messages.append(tool_message)
         citations.extend(tool_message.artifact or [])
     return {"messages": messages, "citations": citations}
@@ -118,9 +118,9 @@ def _config(thread_id: str) -> dict:
     }
 
 
-def ask(graph, question: str, thread_id: str, team: str = "juridique") -> dict:
+def ask(graph, question: str, thread_id: str, user_id: str = "alice") -> dict:
     """Envoie une question dans un thread. Le thread garde l'historique entre les appels."""
-    return graph.invoke({"messages": [HumanMessage(question)], "team": team}, _config(thread_id))
+    return graph.invoke({"messages": [HumanMessage(question)], "user_id": user_id}, _config(thread_id))
 
 
 def resume(graph, thread_id: str, value: str) -> dict:
