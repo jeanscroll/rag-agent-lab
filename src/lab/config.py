@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     azure_chat_deployment: str = "gpt-5-mini"            # déploiement OpenAI (provider foundry-openai)
     azure_mistral_deployment: str = "mistral-small-2503"  # déploiement Mistral (provider foundry-mistral)
 
+    # Azure AI Search (étape 10) : clé d'administration, lue depuis .env.
+    azure_search_endpoint: str = ""
+    azure_search_key: str = ""
+    azure_search_index: str = "rag-lab"
+
     # Langfuse : lus aussi par le SDK via os.environ ; déclarés ici pour la validation et la doc.
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
