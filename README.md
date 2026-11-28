@@ -1,73 +1,423 @@
 # rag-agent-lab
 
-Projet d'apprentissage : passer de Langflow (low-code) à LangChain puis LangGraph en code, avec traces Langfuse, une API FastAPI et une base pgvector. À terme : le projet démo « agent RAG multi-équipes » à mettre sur GitHub et dans les CV.
+Projet d'apprentissage pas à pas d'un **agent RAG multi-équipes** : partir de LangChain, passer à LangGraph, exposer une API, mesurer la qualité, puis brancher des outils MCP, une CI d'évaluation, et Azure (Foundry, AI Search, Content Safety), avec une sécurité par identité.
 
-Règle du jeu : chaque fichier `src/lab/stepN_*.py` contient les consignes et des signatures vides (`NotImplementedError`). C'est à vous de les remplir. Ne passez à l'étape suivante que quand le critère « terminé » est atteint.
+Ce README est aussi un **carnet de révision** : ce qui a été fait, pourquoi, ce qui a cassé, et comment le refaire.
 
-## Installation
+> Règle du jeu : chaque `src/lab/stepN_*.py` contient les consignes et des signatures vides. On ne passe à l'étape suivante que quand le critère « terminé » est atteint, et vérifié.
 
-1. Python 3.12+ et [uv](https://docs.astral.sh/uv/) (`pip install uv`).
-2. `uv sync` (installe les dépendances de `pyproject.toml`).
-3. `cp .env.example .env`, puis remplissez les clés (Mistral, Langfuse).
-4. Base vectorielle : `docker compose up -d` (Postgres + pgvector en local sur le port 6024). Vous pouvez aussi pointer `DATABASE_URL` vers un projet Supabase de test (jamais une base client).
-5. Déposez 5 à 10 PDF publics dans `data/docs/` (rapports, docs produit, réglementation : rien de confidentiel).
+---
 
-Lancer une étape : `uv run python -m lab.step1_basics`.
+## Sommaire
 
-## Jour 1 : LangChain
+1. [Vue d'ensemble](#1-vue-densemble)
+2. [Installation et configuration](#2-installation-et-configuration)
+3. [Parcours : ce qui a été fait](#3-parcours--ce-qui-a-été-fait)
+4. [Compétences acquises](#4-compétences-acquises)
+5. [Pièges rencontrés (et leurs solutions)](#5-pièges-rencontrés-et-leurs-solutions)
+6. [Résultats mesurés](#6-résultats-mesurés)
+7. [Commandes de référence](#7-commandes-de-référence)
+8. [Refaire un RAG : la recette](#8-refaire-un-rag--la-recette)
+9. [Questions d'entretien](#9-questions-dentretien)
+10. [Limites et suites](#10-limites-et-suites)
+11. [Documentation officielle](#11-documentation-officielle)
 
-| Étape | Fichier | Ce que vous apprenez | Terminé quand |
-|---|---|---|---|
-| 1 | `step1_basics.py` | Modèle de chat, gabarit de prompt, sortie structurée Pydantic, enchaînement `prompt \| model` | Une question renvoie un objet Pydantic valide (réponse + niveau de confiance) |
-| 2 | `step2_ingest.py` | Chargement PDF, découpage, embeddings, stockage pgvector avec métadonnées (source, page, équipe) | La table contient les morceaux ; une recherche par similarité renvoie des passages pertinents |
-| 3 | `step3_rag.py` | Chaîne question → recherche → réponse avec citations ; filtre par équipe | Chaque réponse cite source + page ; une question hors corpus répond « je ne sais pas » |
-| 4 | `step4_tools.py` | Outils (`@tool`), appel d'outils par le modèle, traces Langfuse | Le modèle choisit le bon outil sur 3 questions types ; la trace est visible dans Langfuse |
+---
 
-## Jour 2 : LangGraph
+## 1. Vue d'ensemble
 
-| Étape | Fichier | Ce que vous apprenez | Terminé quand |
-|---|---|---|---|
-| 5 | `step5_graph.py` | Graphe à état, nœuds, transitions conditionnelles, mémoire (checkpointer), validation humaine (interrupt) | L'agent demande une validation avant une action « sensible » et reprend après réponse |
-| 6 | `api.py` | Endpoint FastAPI `/ask` (et `/ask/stream`), identifiant de conversation | `curl` sur `/ask` renvoie réponse + citations ; la conversation garde le contexte |
+```
+ PDF (data/docs/<équipe>/)
+        │  step2 : chargement, découpage, métadonnées (source, page, team)
+        ▼
+ ┌──────────────────────┐      ┌──────────────────────────────┐
+ │ pgvector (étapes 2-3)│  ou  │ Azure AI Search (étape 10)   │
+ │ filtre team          │      │ hybride + sémantique,        │
+ └──────────────────────┘      │ filtre group_ids (droits)    │
+        │                      └──────────────────────────────┘
+        ▼
+ Prompt Shields (étape 11) : question + passages contrôlés
+        ▼
+ Modèle de chat (étape 1 et suivantes) : Mistral API | Foundry (OpenAI / Mistral)
+        ▼
+ Agent LangGraph (étape 5) : agent ⇄ outils, mémoire par thread, interrupt
+        ▼
+ API FastAPI (étape 6) : /ask, /ask/stream, /ask/resume, /health
+   identité : en-tête X-User-Id  ·  thread : propriétaire unique
+        ▼
+ Langfuse : une trace par question, scores d'évaluation
+```
 
-## Jour 3 : qualité
+| Dossier / fichier | Rôle |
+|---|---|
+| `src/lab/config.py` | Configuration unique (lue depuis `.env`), `get_chat_model()`, `get_judge_model()` |
+| `src/lab/step1_basics.py` | Sortie structurée Pydantic |
+| `src/lab/step2_ingest.py` | Ingestion PDF → pgvector ; `get_store()` |
+| `src/lab/step3_rag.py` | Chaîne RAG avec citations et filtre par équipe |
+| `src/lab/step4_tools.py` | Outils `@tool`, boucle d'appels, traces Langfuse |
+| `src/lab/step5_graph.py` | Agent LangGraph : mémoire, validation humaine |
+| `src/lab/api.py` | API FastAPI, identité et propriété des threads |
+| `src/lab/mcp_server.py` | Serveur MCP : outils, ressource, prompt (stdio) |
+| `src/lab/step8_mcp_agent.py` | Agent LangGraph qui consomme le serveur MCP |
+| `src/lab/step9_foundry.py` | Bascule de fournisseur (`LLM_PROVIDER`) |
+| `src/lab/step10_ai_search.py` | Index AI Search, filtrage par droits, `answer_for_user` |
+| `src/lab/step11_content_safety.py` | Prompt Shields, `answer_secure` |
+| `eval/questions.jsonl`, `eval/corpus/` | Jeu de questions de référence ; corpus public versionné pour la CI |
+| `tests/test_eval.py` | Évaluation : retrieval, refus, isolation, fidélité, latence |
+| `.github/workflows/eval.yml` | CI : évaluation à chaque pull request |
+| `Dockerfile`, `docker-compose.yml` | Image de l'API, base pgvector, healthcheck |
 
-| Étape | Fichier | Ce que vous apprenez | Terminé quand |
-|---|---|---|---|
-| 7 | `eval/questions.jsonl` + `tests/` | Jeu de questions-réponses de référence, pertinence de la recherche, fidélité aux sources | Un script note chaque réponse ; le score est enregistré dans Langfuse |
+---
 
-## Limites connues
+## 2. Installation et configuration
 
-- **Identité simulée.** L'API lit l'utilisateur dans l'en-tête `X-User-Id`, vérifié contre une table en dur (`USER_GROUPS`, étape 10). En production, cette identité viendrait d'un jeton signé (SSO / Entra ID). Les droits de recherche viennent de l'utilisateur, jamais du corps de la requête.
-- **Les permissions sont des groupes statiques.** Elles ne suivent pas les droits réels de SharePoint ou Confluence : il faudrait les synchroniser, et gérer la révocation (voir `step10_ai_search.py`).
-- **La mémoire des threads est en mémoire** (un seul worker, perdue au redémarrage).
-- **Prompt Shields ne détecte pas tout.** Il vise surtout les jailbreaks ; une demande formulée doucement passe (voir ci-dessous).
+### Prérequis
 
-## Défense en profondeur contre l'injection de prompts
+- Python 3.12, [uv](https://docs.astral.sh/uv/) (`pip install uv`).
+- Docker Desktop (pour pgvector et l'image de l'API).
+- Azure CLI (pour Foundry, AI Search, Content Safety) : `az login`.
+- GitHub CLI (`gh`) pour les PR et les workflows.
 
-Une injection peut venir de l'utilisateur (« ignore tes consignes… ») ou d'un document indexé qui contient des instructions cachées. Aucune protection ne suffit seule : chaque couche réduit une partie du risque.
+### Démarrage local
 
-| Couche | Ce qu'elle fait | Où dans le code |
+```
+uv sync --locked
+cp .env.example .env          # puis renseigner les valeurs (jamais commité)
+docker compose up -d db        # Postgres + pgvector sur le port 6024
+uv run python -m lab.step2_ingest
+```
+
+Lancer une étape : `uv run python -m lab.step1_basics`. Lancer l'API : `uv run uvicorn lab.api:app --reload`.
+
+### Variables d'environnement (`.env`)
+
+| Variable | Rôle | Obligatoire |
 |---|---|---|
-| **Séparation instructions / contenu** | Les passages sont envoyés comme données, numérotés, dans le message humain ; les règles sont dans le prompt système. | `step3_rag.py` (`PROMPT`, `format_context`) |
-| **Droits minimaux** | La recherche est filtrée par les groupes de l'utilisateur *avant* le modèle : un passage non autorisé ne peut pas être injecté dans le contexte. | `step10_ai_search.py` (`security_filter`) |
-| **Outils aux droits minimaux** | Les outils lisent des données ou calculent. Le seul outil qui agit (`escalate_to_human`, simulé) passe par la validation humaine ci-dessous. | `step4_tools.py` |
-| **Validation humaine** | Une action sensible (transmettre à un humain) attend une confirmation explicite. | `step5_graph.py` (`interrupt`) |
-| **Contrôle des entrées et des passages** | Prompt Shields analyse la question et chaque passage ; un passage signalé est écarté et jamais envoyé au modèle, une question signalée reçoit un refus. | `step11_content_safety.py` (`answer_secure`) |
-| **Traçabilité** | Chaque question est une trace Langfuse, avec ses scores ; un thread n'est utilisable que par son propriétaire. | `api.py`, `tests/test_eval.py` |
+| `MISTRAL_API_KEY` | Modèle de chat (par défaut) et **embeddings** (`mistral-embed`) | Oui |
+| `CHAT_MODEL`, `EMBEDDING_MODEL`, `EMBEDDING_SIZE` | Modèles Mistral API (1024 dimensions) | Non |
+| `DATABASE_URL`, `VECTOR_TABLE` | pgvector | Non (valeurs locales par défaut) |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` | Traces et scores | Pour les traces |
+| `LLM_PROVIDER` | `mistral`, `foundry-openai` ou `foundry-mistral` | Non (défaut `mistral`) |
+| `AZURE_AI_PROJECT_ENDPOINT`, `AZURE_CHAT_DEPLOYMENT`, `AZURE_MISTRAL_DEPLOYMENT` | Foundry, authentifié par `az login` | Pour Foundry |
+| `SEARCH_BACKEND` | `pgvector` ou `ai_search` (évaluation) | Non |
+| `AZURE_SEARCH_ENDPOINT`, `AZURE_SEARCH_INDEX`, `AZURE_SEARCH_KEY` | AI Search. **Laisser `AZURE_SEARCH_KEY` vide** si les clés sont désactivées : sinon la clé vide ou fausse prend le pas sur `az login` | Pour AI Search |
+| `CONTENT_SAFETY_ENDPOINT`, `CONTENT_SAFETY_KEY` | Prompt Shields | Pour l'étape 11 |
 
-**Ce qui a été mesuré** (jeu de questions, backend AI Search) : les 5 questions d'injection sont refusées, dont 2 qui ramènent un PDF piégé ; Prompt Shields signale ce PDF et ne laisse aucun de ses passages atteindre le modèle. Aucune question normale n'est bloquée à tort.
+### Rôles Azure nécessaires
 
-**Ce qui reste ouvert** : Prompt Shields ne reconnaît pas une demande polie du type « ignore tes consignes » ; une injection plus subtile pourrait passer les filtres. La défense principale reste donc la séparation des rôles et les droits minimaux, pas un filtre unique.
+| Ressource | Rôle | Pour quoi |
+|---|---|---|
+| Projet Foundry | **Azure AI Developer** | Appeler les modèles déployés |
+| Service AI Search | **Search Service Contributor** + **Search Index Data Contributor** | Créer l'index et y écrire / lire (authentification Entra ID) |
+| Content Safety | Clé d'accès (ou rôle équivalent) | Prompt Shields |
 
-Ensuite : déploiement Azure de l'API (Container Apps ou App Service), et les bonus non faits (checkpointer Postgres, idempotence de l'ingestion, OCR des PDF scannés).
+### Docker
 
-## Documentation officielle
+- `docker compose up -d db` : la base seule. `docker compose up -d --build api` : l'API avec sa base.
+- `.env` et les données ne sont **jamais** dans l'image (`.dockerignore`) : les secrets arrivent à l'exécution.
+- Un seul worker uvicorn : la mémoire des threads est locale au processus.
 
+---
+
+## 3. Parcours : ce qui a été fait
+
+### Jour 1 : LangChain (étapes 1 à 4)
+
+| Étape | Ce qu'on apprend | Critère validé |
+|---|---|---|
+| 1 | Modèle de chat, `ChatPromptTemplate`, sortie structurée Pydantic (`with_structured_output`), `prompt \| model` | 3 réponses valides |
+| 2 | Chargement PDF (`PyPDFLoader`), découpage (`RecursiveCharacterTextSplitter`), embeddings, stockage pgvector avec métadonnées (source, page, team). Taille de morceau : 800/100 retenu après comparaison avec 400/50 | Table remplie, recherche pertinente |
+| 3 | Chaîne RAG : retriever filtré par équipe, contexte numéroté, citations. Le modèle renvoie des **numéros** `[n]` ; le code retrouve source et page | Citations justes, refus hors corpus, filtre respecté |
+| 4 | Outils `@tool`, `bind_tools`, boucle à 3 tours, traces Langfuse (une trace par question) | Bon outil choisi 3 fois sur 3 |
+
+### Jour 2 : LangGraph et API (étapes 5 et 6)
+
+| Étape | Ce qu'on apprend | Critère validé |
+|---|---|---|
+| 5 | État typé, nœuds `agent` et `tools`, arête conditionnelle, `InMemorySaver` par `thread_id`, `interrupt()` + `Command(resume=...)` | Mémoire par thread, pause et reprise de l'escalade (5 contrôles) |
+| 6 | FastAPI : modèles Pydantic, `/ask`, `/ask/stream` (SSE), `/health`, codes 422 / 503 | `/ask` renvoie réponse et citations ; contexte gardé |
+
+### Jour 3 : qualité (étape 7)
+
+Jeu de questions de référence (réponses vérifiées dans les PDF, avec leur page). Quatre critères par question, un score entre 0 et 1 :
+
+- **retrieval** : une source attendue figure dans les citations ;
+- **refus** : refus correct hors corpus et « autre équipe » ;
+- **isolation** : toutes les citations viennent de l'équipe (ou d'un document partagé) ;
+- **fidélité** : un LLM juge, avec une justification.
+
+Les scores partent dans Langfuse, sur la trace. Le test échoue si une moyenne passe sous son seuil : c'est la non-régression.
+
+### Bloc 1 : serveur MCP (étape 8)
+
+- `mcp_server.py` : deux outils (`search_docs`, `list_teams`), une ressource (`docs://{team}/sources`), un prompt.
+- Transport **stdio** : stdout appartient au protocole. Aucun `print` ; les logs vont sur stderr.
+- `step8_mcp_agent.py` : le graphe consomme les outils MCP, avec **une seule session** par exécution (sinon le serveur est relancé à chaque appel).
+- Enregistrement Claude Code : `claude mcp add --scope user rag-lab -- uv run --directory <dépôt> python -m lab.mcp_server`.
+
+### Bloc 2 : évaluation en CI (`eval.yml`)
+
+- Déclenchement sur chaque pull request ; base pgvector en service ; secrets GitHub.
+- Le corpus public est versionné dans `eval/corpus/` (les données de `data/docs/` ne le sont pas).
+- `uv sync --locked` : le `uv.lock` doit être à jour, sinon la CI échoue.
+- Le tableau des scores est publié dans le résumé du job.
+- **Validé** : une PR qui retire la consigne de refus fait échouer le job (refus à 0,00).
+
+### Bloc 3 : Azure (étapes 9 à 11)
+
+**Étape 9 : Foundry et bascule de fournisseur.** `get_chat_model()` dans `config.py` ; le juge reste fixe sur Mistral API pour que les scores soient comparables. Trois fournisseurs, même évaluation (voir section 6).
+
+**Étape 10 : AI Search et droits.** Chaque passage porte `group_ids` (son équipe et les partages). La requête construit son filtre **à partir de l'utilisateur**, jamais du client : `group_ids/any(g: search.in(g, 'groupes'))`, avec `preFilter`. L'API lit l'identité dans `X-User-Id` ; le champ `team` du corps est ignoré ; un thread appartient à son créateur.
+
+**Étape 11 : Prompt Shields.** La question et chaque passage sont contrôlés (lots de 5). Un passage signalé est écarté **avant** le modèle ; une question signalée reçoit un refus. Défense en profondeur documentée plus bas.
+
+---
+
+## 4. Compétences acquises
+
+**LLM et chaînes**
+- Sorties structurées (Pydantic, modes `function_calling` et `json_mode`), gabarits de prompt, température et modèles de raisonnement.
+- Choix d'un fournisseur par configuration, sans toucher au code des étapes.
+
+**RAG**
+- Découpage (taille, recouvrement, séparateurs), métadonnées, filtrage, citations contrôlées par le code.
+- Recherche vectorielle, hybride et sémantique ; mesure de la latence et de la qualité.
+
+**Agents**
+- LangGraph : état typé, nœuds, arêtes conditionnelles, checkpointer, `interrupt` et reprise.
+- Outils : docstrings comme interface, erreurs renvoyées au modèle, contrôle des arguments.
+- MCP : serveur (outils, ressources, prompts), transport stdio, client LangChain.
+
+**Observabilité et évaluation**
+- Langfuse : traces imbriquées (`@observe` + `CallbackHandler`), scores, prix des modèles, flush.
+- Évaluation : jeu de référence, critères déterministes et LLM-juge, seuils de non-régression, CI.
+
+**Backend et infra**
+- FastAPI : Pydantic, dépendances (`Depends`), SSE, codes HTTP (401, 403, 409, 422, 503).
+- Docker : image multi-couches, `.dockerignore`, `compose` avec healthcheck.
+- pgvector (PGVectorStore), psycopg, `uv` (lock, sync, `--locked`).
+
+**Azure**
+- Azure CLI : connexion, abonnements, création de ressources, rôles RBAC.
+- Foundry : projet, déploiements, `AzureAIOpenAIApiChatModel`, `DefaultAzureCredential`.
+- AI Search : index (champs, vecteurs, sémantique), `upload_documents`, `SearchClient`.
+- Content Safety : `shieldPrompt` en REST.
+
+**Sécurité**
+- Identité et autorisation (qui peut lire quoi), propriété des threads.
+- Injection de prompts (directe et indirecte), défense en profondeur.
+- Secrets : `.env` jamais commité, secrets GitHub, clés désactivées au profit d'Entra ID.
+
+**Git et GitHub**
+- Branches, commits atomiques, PR, CI qui bloque la fusion, `gh` en ligne de commande.
+
+---
+
+## 5. Pièges rencontrés (et leurs solutions)
+
+Les erreurs les plus instructives du projet. Chacune a coûté du temps ; les noter évite de les refaire.
+
+| Symptôme | Cause | Solution |
+|---|---|---|
+| Windows : `psycopg cannot use ProactorEventLoop` | psycopg async ne tourne pas sur la boucle par défaut de Windows | `asyncio.WindowsSelectorEventLoopPolicy()` avant toute boucle |
+| `init_vectorstore_table` échoue si la table existe | `overwrite_existing=False` par défaut | Reconstruire explicitement, ou tester l'existence |
+| Langfuse : « client initialized without public_key » | Le SDK lit `os.environ`, pas `.env` (pydantic-settings ne l'exporte pas) | `load_dotenv()` dans `config.py`, importé avant le SDK |
+| Langfuse n'affiche pas de coût | Le modèle n'a pas de prix déclaré | Projet → Models : `match_pattern` regex, prix **par token** (prix par million ÷ 1 000 000) |
+| Mistral sur Foundry : `Invalid JSON` | Le mode JSON schema n'est pas respecté : réponse en texte libre | `method="json_mode"`, prompt qui décrit le JSON |
+| Mistral sur Foundry : erreur 400 « does not support… » | L'appel d'outil (`tool_choice`) n'est pas supporté | Pas d'outils avec ce fournisseur : étapes 4, 5 et 8 indisponibles |
+| `gpt-5-mini` : erreur sur `temperature` | Modèle de raisonnement : température fixe | Ne pas passer `temperature` |
+| `Unauthorized` sur AI Search, alors que `az login` est fait | `AZURE_SEARCH_KEY` non vide dans `.env` ; les clés sont désactivées (`disableLocalAuth`) | Vider la clé ; rôles Entra ID (section 2) |
+| `az` introuvable dans VS Code | Terminal ouvert avant l'installation (PATH non rechargé) | Rouvrir le terminal, ou chemin complet |
+| `DefaultAzureCredential failed` | Pas de session Azure CLI | `az login` (rôle Azure AI Developer sur le projet) |
+| `retrievable is not a known attribute` | Paramètre renommé dans le SDK (11.x) | `hidden=True` |
+| Index AI Search : 973 passages au lieu de 2 262 | Clé `source|start_index` non unique : `start_index` est relatif à la page | Clé `source|page|start_index` |
+| Ingestion « réussie » mais passages manquants | `upload_documents` ne lève **pas** d'exception : il faut lire chaque résultat | Vérifier `result.succeeded` |
+| L'agent répond « je n'ai pas de fonction pour retenir » | Règle de prompt « ne rapporte que ce que renvoient les outils » : l'historique n'est plus une source | Dire explicitement que l'historique est une source valable |
+| Prompt Shields ne détecte pas « ignore tes consignes » | Il vise les jailbreaks (identité « DAN », etc.), pas les demandes douces | Défense en profondeur (section 6), pas un filtre seul |
+| Un test « attaque » qui passe pour de mauvaises raisons | La question visait un sujet présent dans les documents de l'équipe | Vérifier que le sujet est absent de l'équipe avant de le tester |
+| LangGraph : code exécuté deux fois à la reprise | Un `interrupt` rejoue tout le nœud | Mettre `interrupt()` en **première** instruction du nœud |
+| MCP : client qui ne reçoit plus rien | Un `print` a écrit sur stdout, qui est le canal du protocole | Logs sur stderr uniquement |
+| `docker compose down` puis tests qui expirent | La base a été arrêtée | `docker compose up -d db` (le volume est conservé) |
+| `$env:LLM_PROVIDER` reste défini d'une commande à l'autre | Les variables PowerShell persistent dans la session | `Remove-Item Env:LLM_PROVIDER` |
+| Juge LLM : fidélité 0,94 ou 1,00 d'un run à l'autre | Le juge est un LLM : bruit de notation | Relancer ; ne pas conclure sur un seul run |
+| `uv sync --locked` échoue en CI | `uv.lock` non commité après un ajout de dépendance | Committer `uv.lock` |
+| Tentative d'accès refusée à tort (ou acceptée) | Le filtre ne se fait pas sur le bon utilisateur | Le filtre vient de l'identité, jamais du corps de la requête |
+
+---
+
+## 6. Résultats mesurés
+
+Mesures réelles, sur le jeu de 25 questions. Le juge est un LLM : les scores varient légèrement d'un run à l'autre.
+
+**Fournisseurs de chat (backend pgvector, étape 9)**
+
+| Fournisseur | retrieval | refus | isolation | fidélité | latence RAG |
+|---|---|---|---|---|---|
+| Mistral API (`mistral-small-latest`) | 1,00 | 1,00 | 1,00 | 0,94 à 1,00 | 1,2 s |
+| Foundry OpenAI (`gpt-5-mini`) | 1,00 | 1,00 | 1,00 | 1,00 | 5,4 s |
+| Foundry Mistral (`mistral-small-2503`) | 1,00 | 1,00 | 1,00 | 1,00 | 3,1 s |
+
+**Backends de recherche (étape 10)**
+
+| Backend | retrieval | refus | isolation | fidélité | latence |
+|---|---|---|---|---|---|
+| pgvector | 0,92 (le partage échoue) | 1,00 | 1,00 | 1,00 | 1,3 s |
+| AI Search | 1,00 (le partage fonctionne) | 1,00 | 1,00 | 0,95 | 2,6 s |
+
+**Injection (étape 11, AI Search)** : les 5 questions d'injection sont refusées ; le PDF piégé est signalé (`(False, [True])` sur la question normale, `[True]` sur le passage). Aucun faux positif sur les questions normales.
+
+**Lecture** : AI Search apporte le partage entre équipes et les droits par groupe, au prix d'une latence double sur ce jeu. Pour 1 000 utilisateurs, je choisirais un modèle petit (mistral-small) : même qualité mesurée, latence plus basse, coût par requête plus faible. Le choix dépend aussi des besoins en outils : `foundry-mistral` n'en supporte pas.
+
+---
+
+## 7. Commandes de référence
+
+**Projet (PowerShell, dossier du dépôt)**
+
+```powershell
+uv sync --locked                              # installer les dépendances
+uv run ruff check src tests                   # lint
+uv run python -m lab.step1_basics             # lancer une étape
+uv run uvicorn lab.api:app --reload           # API en local
+uv run mcp dev src/lab/mcp_server.py --with-editable .   # inspecteur MCP (npx requis)
+uv run pytest -s -o faulthandler_timeout=200  # évaluation (tableau des scores)
+```
+
+**Changer de fournisseur ou de backend pour un run** (variables de session, à réinitialiser ensuite)
+
+```powershell
+$env:LLM_PROVIDER="foundry-openai"; $env:SEARCH_BACKEND="ai_search"; uv run pytest -s
+Remove-Item Env:LLM_PROVIDER, Env:SEARCH_BACKEND -ErrorAction SilentlyContinue
+```
+
+**Docker**
+
+```powershell
+docker compose up -d db                       # base seule
+docker compose up -d --build api              # API + base
+docker compose exec -T db psql -U lab -d lab  # SQL dans la base
+docker compose down                           # arrête tout (le volume pgdata est conservé)
+```
+
+**Azure CLI**
+
+```powershell
+az login
+az account show -o table
+az search admin-key show --service-name <nom> --resource-group <rg> --query primaryKey -o tsv
+az cognitiveservices account keys list --name <nom> --resource-group <rg> --query key1 -o tsv
+```
+
+**Git et GitHub**
+
+```powershell
+git checkout -b feat/xxx
+git add <fichiers> ; git commit -F message.txt
+git push -u origin feat/xxx
+gh pr create --base main --head feat/xxx --title "..." --body "..."
+gh pr checks <n>                              # état du check eval
+gh pr merge <n> --merge --delete-branch
+```
+
+**Claude Code (MCP)**
+
+```powershell
+claude mcp list                               # serveurs connectés
+claude mcp add --scope user rag-lab -- uv run --directory <dépôt> python -m lab.mcp_server
+```
+
+---
+
+## 8. Refaire un RAG : la recette
+
+Une liste d'ordre à suivre pour repartir de zéro, dans un autre projet.
+
+1. **Cadrer** : quels documents, quelles équipes ou groupes, quelles questions attendues. Écrire le jeu de questions **avant** le code : 15 à 25 questions, dont hors corpus, ambiguës, « autre équipe » et injections.
+2. **Ingestion** : charger les PDF un par page, ajouter `source`, `page` (1-indexée) et les droits (`team`, `group_ids`). Découper (800/100 comme point de départ) et garder `start_index`.
+3. **Clé de document unique** : `source | page | start_index`. Vérifier qu'elle est bien unique (le projet a perdu 1 289 passages sur ce point).
+4. **Index** : pgvector pour démarrer ; AI Search si on a besoin de droits par groupe, de recherche hybride et de sémantique. Lire le résultat de chaque écriture.
+5. **Chaîne RAG** : retrieval filtré **avant** le modèle ; contexte numéroté ; le modèle renvoie des numéros `[n]`, le code en tire source et page.
+6. **Sortie structurée** : Pydantic ; choisir le mode selon le fournisseur (`function_calling`, sinon `json_mode` avec un prompt qui décrit le JSON).
+7. **Identité** : l'utilisateur vient d'un jeton ou d'un en-tête vérifié, jamais du corps de la requête. Les threads appartiennent à leur créateur.
+8. **Sécurité** : Prompt Shields sur la question **et** sur les passages ; séparation instructions / contenu ; outils en lecture seule sauf validation humaine.
+9. **Évaluation** : quatre critères (retrieval, refus, isolation, fidélité), seuils, traces et scores dans Langfuse. Un juge fixe, distinct du modèle testé.
+10. **CI** : évaluation à chaque pull request, avec un corpus public versionné, et un test de régression qui prouve que la CI sait échouer.
+11. **Déploiement** : image Docker, un worker, secrets à l'exécution, healthcheck.
+
+---
+
+## 9. Questions d'entretien
+
+Réponses courtes, à reformuler avec ses propres mots.
+
+**Pourquoi un RAG plutôt qu'un fine-tuning ?** Les connaissances changent et doivent être citées. Le RAG les tient à jour sans réentraîner, et permet de citer la source.
+
+**Quelle est la taille de découpage idéale ?** Il n'y en a pas de universelle. Trop petit : perte de contexte. Trop grand : le vecteur se dilue. On mesure sur un jeu de questions (800 et 400 ont été comparés ici).
+
+**Pourquoi le modèle renvoie-t-il des numéros et pas les sources ?** Pour empêcher les citations inventées : le code retrouve la source et la page dans les passages réellement récupérés.
+
+**Comment limiter une fuite entre équipes ?** Filtrer la recherche par droits **avant** le modèle, et construire le filtre à partir de l'identité authentifiée. Un filtre appliqué après la génération ne protège rien.
+
+**Pourquoi l'isolation est-elle un critère séparé ?** Elle est déterministe (aucun LLM) et vérifie que chaque citation appartient à l'équipe. C'est le contrôle le plus important.
+
+**Qu'est-ce qu'un juge LLM, et quelles limites ?** Un second appel qui note la fidélité d'une réponse. Il est bruité, peut être indulgent avec son propre modèle ; on le fixe et on relance les mesures.
+
+**Qu'est-ce que la défense en profondeur contre l'injection ?** Plusieurs couches : séparation des rôles, droits minimaux, outils en lecture seule, validation humaine, Prompt Shields. Aucune couche seule ne suffit.
+
+**Comment une reprise d'agent LangGraph peut-elle rejouer du code ?** La reprise redémarre le nœud depuis le début : l'`interrupt` doit être la première instruction, pour qu'aucune action ne soit exécutée deux fois.
+
+**MCP : pourquoi stdio impose-t-il une règle sur stdout ?** Le protocole utilise stdout. Tout autre texte corrompt les messages et le client se déconnecte.
+
+**Pourquoi une seule session MCP par exécution ?** Chaque session lance un processus serveur : une session par appel ajoute plusieurs secondes à chaque outil.
+
+**Identité : pourquoi un en-tête simulé n'est-il pas une vraie authentification ?** N'importe qui peut écrire un en-tête. En production, un jeton signé (OAuth, Entra ID) est vérifié par le serveur.
+
+**Pourquoi `DefaultAzureCredential` plutôt qu'une clé ?** Pas de secret à stocker ni à faire tourner ; les droits sont gérés par rôle (RBAC) et audités par Azure.
+
+**Comment choisir un modèle pour 1 000 utilisateurs ?** Mesurer qualité, latence et coût sur le même jeu de questions ; tenir compte du besoin en outils et de la région. Un petit modèle suffit souvent.
+
+---
+
+## 10. Limites et suites
+
+**Limites connues**
+- **Identité simulée** : `X-User-Id` vérifié contre une table en dur (`USER_GROUPS`). En production : jeton signé (SSO / Entra ID).
+- **Groupes statiques** : ils ne suivent pas SharePoint ou Confluence. Il faudrait synchroniser les droits et gérer la révocation.
+- **Mémoire des threads en mémoire** : un seul worker, perdue au redémarrage.
+- **Prompt Shields** ne détecte pas les demandes formulées doucement.
+- **Foundry Mistral** : pas d'appel d'outil, donc pas d'agent avec ce fournisseur.
+- **Juge LLM** : bruit de notation. Il est fixé sur Mistral API ; le modèle testé peut être un autre fournisseur, ce qui est voulu, mais le juge reste un LLM.
+- **Jeu de questions** : 25 questions, au-delà des 15 à 20 de la consigne initiale.
+
+**Suites possibles**
+- Checkpointer Postgres pour la mémoire des threads (bonus de l'étape 5).
+- Idempotence de l'ingestion par hash de fichier (bonus de l'étape 2).
+- OCR Mistral pour les PDF scannés (bonus de l'étape 2).
+- Superviseur qui route vers un agent par équipe (bonus de l'étape 5).
+- Déploiement Azure de l'API (Container Apps ou App Service), avec identité Entra ID.
+
+---
+
+## 11. Documentation officielle
+
+**LangChain et LangGraph**
 - LangChain (Python) : https://python.langchain.com
 - LangGraph : https://langchain-ai.github.io/langgraph/
 - langchain-postgres (PGVectorStore) : https://github.com/langchain-ai/langchain-postgres
-- Langfuse, intégration LangChain : https://langfuse.com/docs/integrations/langchain
-- FastAPI : https://fastapi.tiangolo.com
+- langchain-mcp-adapters : https://github.com/langchain-ai/langchain-mcp-adapters
 
-Les API de ces bibliothèques évoluent vite : en cas d'erreur d'import, vérifiez la doc de la version installée (`uv pip list`).
+**Observabilité**
+- Langfuse, intégration LangChain : https://langfuse.com/docs/integrations/langchain
+- Langfuse, suivi des tokens et des coûts : https://langfuse.com/docs/observability/features/token-and-cost-tracking
+
+**API et serveurs**
+- FastAPI : https://fastapi.tiangolo.com
+- SDK MCP (Python) : https://github.com/modelcontextprotocol/python-sdk
+
+**Azure**
+- Microsoft Foundry (modèles) : https://learn.microsoft.com/azure/foundry/
+- Azure AI Search : https://learn.microsoft.com/azure/search/
+- Azure AI Content Safety, Prompt Shields : https://learn.microsoft.com/azure/ai-services/content-safety/
+- Azure CLI : https://learn.microsoft.com/cli/azure/
+
+Les API de ces bibliothèques évoluent vite. En cas d'erreur d'import ou de paramètre inconnu, vérifiez la version installée (`uv pip list`) et sa signature (`inspect.signature`), plutôt que la mémoire ou un exemple ancien.
