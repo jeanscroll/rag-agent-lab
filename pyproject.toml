@@ -24,6 +24,9 @@ dependencies = [
     "azure-identity",            # bloc 3 : DefaultAzureCredential (az login)
     "azure-search-documents",    # bloc 3 : Azure AI Search
     "httpx",                     # bloc 3 : Prompt Shields (REST)
+    "google-adk>=2.15.1",
+    "google-cloud-discoveryengine>=0.20.7",
+    "google-cloud-storage>=3.17.2",
 ]
 
 [dependency-groups]
