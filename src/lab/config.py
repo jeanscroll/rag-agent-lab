@@ -57,6 +57,13 @@ class Settings(BaseSettings):
     azure_search_key: str = ""
     azure_search_index: str = "rag-lab"
 
+    # Bloc 4 : Google Cloud (étape 13, ingestion). L'agent ADK (agents/rag_agent) lit ses
+    # propres variables : il ne dépend pas de ce paquet.
+    google_cloud_project: str = ""
+    gcs_bucket: str = ""
+    vertex_search_location: str = "eu"
+    vertex_search_datastore: str = ""
+
     # Langfuse : lus aussi par le SDK via os.environ ; déclarés ici pour la validation et la doc.
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
