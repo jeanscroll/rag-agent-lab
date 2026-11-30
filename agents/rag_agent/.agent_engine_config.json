@@ -8,6 +8,9 @@
     "GEMINI_MODEL": "gemini-3.5-flash",
     "VERTEX_SEARCH_LOCATION": "eu",
     "VERTEX_SEARCH_DATASTORE": "rag-lab-corpus_1796029476208",
-    "ENABLE_MCP": "0"
+    "ENABLE_MCP": "0",
+    "ENABLE_MODEL_ARMOR": "1",
+    "MODEL_ARMOR_LOCATION": "europe-west3",
+    "MODEL_ARMOR_TEMPLATE": "rag-lab-armor"
   }
 }
