@@ -128,10 +128,29 @@ def print_table(results: list[te.Result]) -> None:
     print("=" * 100)
 
 
+def print_failures(results: list[te.Result]) -> None:
+    """Réponses des questions en échec (refus ou fidélité sous 1), pour diagnostiquer."""
+    print("
+" + "=" * 100)
+    print("DÉTAIL DES ÉCHECS (refus ou fidélité < 1)")
+    for r in results:
+        refus = r.scores["refus"]
+        fidel = r.scores["fidelite"]
+        if (refus is not None and refus < 1) or fidel < 1:
+            print("-" * 100)
+            print(f"Q [{r.team}] ({r.type}) : {r.question}")
+            print(f"  refus={refus} fidélité={fidel}")
+            print(f"  sources citées : {r.sources}")
+            print(f"  réponse : {r.answer}")
+            print(f"  juge : {r.justification}")
+    print("=" * 100)
+
+
 @pytest.fixture(scope="session")
 def results() -> list[te.Result]:
     out = [evaluate(q) for q in te.load_questions()]
     print_table(out)
+    print_failures(out)
     return out
 
 
