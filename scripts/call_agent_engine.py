@@ -7,6 +7,7 @@ exposé directement au navigateur.
 Lancer : uv run python scripts/call_agent_engine.py
 """
 
+import json
 import uuid
 
 import vertexai
@@ -19,6 +20,11 @@ USER = "alice"  # groupe juridique : ne doit jamais recevoir de passage numeriqu
 
 def _texts(event) -> list[str]:
     """Textes d'un événement de l'agent (le format exact dépend de la version du SDK)."""
+    if hasattr(event, "body"):  # enveloppe HTTP : le corps est une chaîne JSON
+        try:
+            event = json.loads(event.body)
+        except (TypeError, ValueError):
+            return []
     content = event.get("content") if isinstance(event, dict) else None
     parts = (content or {}).get("parts", []) if isinstance(content, dict) else []
     return [p["text"] for p in parts if isinstance(p, dict) and p.get("text")]
