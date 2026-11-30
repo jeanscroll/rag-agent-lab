@@ -53,7 +53,7 @@ def main() -> None:
             for text in texts:
                 print(f"  {text}")
             if not texts and shown < 2:  # format inconnu : on affiche le brut pour l'ajuster
-                print(f"  [événement brut] {str(event)[:400]}")
+                print(f"  [événement brut] {getattr(event, 'body', str(event))[:1200]}")
                 shown += 1
 
 
