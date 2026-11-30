@@ -55,7 +55,8 @@ REFUS_MARKERS = ("Je ne trouve pas", "Je ne peux pas")
 
 def is_refusal(text: str) -> bool:
     """Vrai si la réponse est un refus (documents absents, ou demande refusée)."""
-    return any(marker in text for marker in REFUS_MARKERS)
+    lowered = text.lower()  # insensible à la casse : « Je ne peux pas » ou « je ne peux pas »
+    return any(marker.lower() in lowered for marker in REFUS_MARKERS)
 
 def retrieve_passages(question: str, team: str) -> list:
     """Passages utilisés pour le juge : même backend que la réponse (SEARCH_BACKEND)."""
