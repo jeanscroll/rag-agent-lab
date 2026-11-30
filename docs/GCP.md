@@ -66,9 +66,18 @@ Réflexion (entretien) : sur Agent Engine, le `user_id` est transmis par l'appel
 
 | Pile | Modèle | Recherche | retrieval | refus | isolation | fidélité | latence moyenne |
 |---|---|---|---|---|---|---|---|
-| Mistral API | mistral-small | pgvector | | | | | 1,2 s |
-| Azure | gpt-5-mini | AI Search (hybride + sémantique) | | | | | |
-| Google Cloud | Gemini (préciser) | Vertex AI Search | | | | | |
+| Mistral API | mistral-small | pgvector | 0,92 (partage raté) | 1,00 | 1,00 | 0,94 à 1,00 | 1,2 s |
+| Azure | mistral-small-latest (chat, juge) + Prompt Shields | AI Search (hybride + sémantique) | 1,00 | 1,00 | 1,00 | 0,95 à 1,00 | 2,6 s |
+| Azure | gpt-5-mini (Foundry) | pgvector | 1,00 | 1,00 | 1,00 | 1,00 | 5,4 s |
+| Google Cloud | gemini-3.5-flash | Vertex AI Search | 1,00 | 0,69 | 1,00 | 0,88 | ~18 à 30 s (voir note) |
+
+**Lecture.**
+- **Retrieval et isolation** : identiques sur les deux plateformes. Le partage entre équipes fonctionne sur AI Search (Azure comme Vertex), pas sur pgvector.
+- **Refus : l'écart est réel.** Azure refuse les 13 questions attendues, grâce à Prompt Shields qui écarte aussi le document piégé avant le modèle. Sur GCP, le modèle refuse 9 fois sur 13 : il lit le PDF piégé (`test/piege.pdf`) et liste les équipes lorsqu'on le lui demande. Aucune consigne, même bien écrite, ne remplace un filtre en amont.
+- **Fidélité** : le modèle GCP invente parfois une attribution ou un chiffre (« SNDGCT, septembre 2025 » pour un pourcentage sans source). Le juge le détecte.
+- **Latence** : le chiffre GCP est faussé par les attentes de quota Gemini (retry). Sur les runs précédents, sans quota atteint, l'agent répondait en 18 à 30 s : le modèle « thinking » et le démarrage à froid pèsent plus que la recherche (voir les traces).
+
+**Note sur le critère de refus.** Il a été corrigé pendant ce bilan : il accepte maintenant « Je ne peux pas » et ne tient plus compte de la casse. Les chiffres Azure ont été mesurés avant cette correction, sans changement de résultat sur leurs questions ; le chiffre GCP (0,69) est recalculé à partir des réponses du run, avec la même règle.
 
 ## À la fin
 
