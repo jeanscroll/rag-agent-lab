@@ -85,6 +85,12 @@ def security_filter(groups: list[str]) -> str:
     return "group_ids: ANY(" + ", ".join(f'"{g}"' for g in groups) + ")"
 
 
+def _source_from_uri(uri: str) -> str:
+    """gs://bucket/equipe/fichier.pdf -> equipe/fichier.pdf ; autre format -> l'URI telle quelle."""
+    parts = uri.split("/", 3)
+    return parts[3] if len(parts) == 4 else uri
+
+
 def search_docs(question: str, tool_context: ToolContext) -> dict:
     """Cherche dans les documents internes auxquels l'utilisateur a accès.
 
@@ -113,14 +119,17 @@ def search_docs(question: str, tool_context: ToolContext) -> dict:
     passages = []
     for n, result in enumerate(client.search(request=request), start=1):
         chunk = result.chunk
-        uri = chunk.document_metadata.uri  # gs://bucket/equipe/fichier.pdf
-        source = uri.split("/", 3)[3]
+        meta = chunk.document_metadata
+        # La source est celle qu'on a envoyée dans structData (étape 13) ; sinon, dérivée de l'URI.
+        struct = dict(meta.struct_data) if meta.struct_data else {}
+        source = struct.get("source") or _source_from_uri(meta.uri)
         passages.append(
             {
                 "n": n,
                 "source": source,
                 "page": chunk.page_span.page_start or 1,
                 "texte": chunk.content,
+                "uri": meta.uri,
             }
         )
     if not passages:
