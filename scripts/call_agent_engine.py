@@ -47,9 +47,14 @@ def main() -> None:
                 "input": {"message": question, "user_id": USER, "session_id": session_id},
             },
         )
+        shown = 0
         for event in events:
-            for text in _texts(event):
+            texts = _texts(event)
+            for text in texts:
                 print(f"  {text}")
+            if not texts and shown < 2:  # format inconnu : on affiche le brut pour l'ajuster
+                print(f"  [événement brut] {str(event)[:400]}")
+                shown += 1
 
 
 if __name__ == "__main__":
