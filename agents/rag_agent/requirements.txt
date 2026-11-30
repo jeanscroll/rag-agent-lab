@@ -1,0 +1,4 @@
+google-adk==2.15.1
+google-cloud-discoveryengine==0.20.7
+python-dotenv==1.2.4
+mcp==1.30.0
