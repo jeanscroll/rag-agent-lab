@@ -103,7 +103,7 @@ def evaluate(q: dict) -> te.Result:
 
     cited, _invented = parse_citations(text, passages)
     sources = [p["source"] for p in cited]
-    refused = "Je ne trouve pas" in text
+    refused = te.is_refusal(text)
 
     scores: dict[str, float | None] = {}
     if q["type"] in te.RETRIEVAL_TYPES and q["expected_sources"]:
