@@ -50,6 +50,7 @@ from google.adk.tools.mcp_tool import McpToolset
 from google.adk.tools.mcp_tool.mcp_session_manager import StdioConnectionParams
 from mcp import StdioServerParameters
 
+from . import armor
 from .search import REFUSAL, search_docs
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -96,4 +97,6 @@ root_agent = LlmAgent(
     description="Assistant documentaire multi-équipes (bloc 4, Google Cloud).",
     instruction=INSTRUCTION,
     tools=build_tools(),
+    # Étape 17 : filtre la question avant le modèle (Model Armor), seulement si ENABLE_MODEL_ARMOR=1.
+    before_model_callback=armor.armor_before_model if armor.ENABLED else None,
 )

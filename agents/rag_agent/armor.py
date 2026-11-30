@@ -55,11 +55,16 @@ Réflexion (entretien) :
   choisissez-vous, et avec quelle mesure ?
 """
 
+import functools
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from dotenv import load_dotenv
+from google.adk.models import LlmRequest, LlmResponse
+from google.cloud import modelarmor_v1
+from google.genai import types
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
@@ -76,21 +81,85 @@ API_ENDPOINT = f"modelarmor.{LOCATION}.rep.googleapis.com"
 MSG_INJECTION = "Je ne peux pas traiter cette demande."
 
 
+# Panne de Model Armor (timeout, 403, 5xx) : on ferme. La question est refusée, et un passage
+# qui n'a pas pu être contrôlé est écarté : on préfère une réponse absente à un contenu non filtré.
+# Coût : pendant une panne, l'agent refuse tout ; c'est visible dans les logs et dans l'évaluation.
+MAX_WORKERS = 8
+_ARMOR_LOG_PREFIX = "model_armor"
+
+
+@functools.cache
 def _client():
     """Client Model Armor unique, au point d'accès régional."""
-    raise NotImplementedError("Étape 17, consigne 2")
+    return modelarmor_v1.ModelArmorClient(client_options={"api_endpoint": API_ENDPOINT})
 
 
 def is_flagged(text: str) -> bool:
     """True si Model Armor signale le texte (injection, jailbreak, URL malveillante...)."""
-    raise NotImplementedError("Étape 17, consigne 3")
+    request = modelarmor_v1.SanitizeUserPromptRequest(
+        name=TEMPLATE_NAME,
+        user_prompt_data=modelarmor_v1.DataItem(text=text),
+    )
+    response = _client().sanitize_user_prompt(request=request)
+    flagged = (
+        response.sanitization_result.filter_match_state
+        == modelarmor_v1.FilterMatchState.MATCH_FOUND
+    )
+    # Journal sans le texte lui-même : il peut contenir des données personnelles.
+    log.info(
+        "%s: verdict=%s longueur=%d",
+        _ARMOR_LOG_PREFIX,
+        "signalé" if flagged else "ok",
+        len(text),
+    )
+    return flagged
+
+
+def _is_flagged_or_closed(text: str) -> bool:
+    """is_flagged, mais une panne compte comme signalée (politique fermée)."""
+    try:
+        return is_flagged(text)
+    except Exception:
+        log.exception("%s: panne, passage écarté par précaution", _ARMOR_LOG_PREFIX)
+        return True
 
 
 def flag_passages(texts: list[str]) -> list[bool]:
     """Un verdict par passage, dans l'ordre d'origine ; appels en parallèle."""
-    raise NotImplementedError("Étape 17, consigne 4")
+    if not texts:
+        return []
+    with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(texts))) as pool:
+        # executor.map garde l'ordre d'entrée, même si les réponses arrivent dans le désordre.
+        return list(pool.map(_is_flagged_or_closed, texts))
 
 
-def armor_before_model(callback_context, llm_request):
+def _last_user_text(llm_request: LlmRequest) -> str | None:
+    """Texte de la dernière question utilisateur, ou None si le dernier tour est une réponse d'outil."""
+    for content in reversed(llm_request.contents or []):
+        if content.role != "user":
+            continue
+        # Une réponse d'outil n'a pas de texte à contrôler : ses passages ont déjà été filtrés.
+        if any(part.function_response for part in content.parts or []):
+            return None
+        texts = [part.text for part in content.parts or [] if part.text]
+        return "\n".join(texts) if texts else None
+    return None
+
+
+def armor_before_model(callback_context, llm_request: LlmRequest) -> LlmResponse | None:
     """Callback ADK : refuse une question signalée avant tout appel au modèle."""
-    raise NotImplementedError("Étape 17, consigne 6")
+    question = _last_user_text(llm_request)
+    if question is None:
+        return None
+    try:
+        flagged = is_flagged(question)
+    except Exception:
+        log.exception(
+            "%s: panne sur la question, refus par précaution", _ARMOR_LOG_PREFIX
+        )
+        flagged = True
+    if not flagged:
+        return None
+    return LlmResponse(
+        content=types.Content(role="model", parts=[types.Part(text=MSG_INJECTION)])
+    )

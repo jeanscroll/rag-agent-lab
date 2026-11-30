@@ -28,6 +28,7 @@ dependencies = [
     "google-cloud-discoveryengine>=0.20.7",
     "google-cloud-storage>=3.17.2",
     "google-cloud-aiplatform[adk,agent-engines]>=2.2,<3",
+    "google-cloud-modelarmor>=0.7.5",
 ]
 
 [dependency-groups]
