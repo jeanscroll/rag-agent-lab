@@ -57,6 +57,23 @@ async def _run(question: str, user_id: str) -> tuple[str, list[dict]]:
     return final_text, passages
 
 
+RETRY_DELAYS = [30, 60, 120, 240]  # secondes, en cas de 429 (quota de requêtes Gemini)
+
+
+def _run_with_retry(question: str, user_id: str) -> tuple[str, list[dict]]:
+    """Réessaie quand Gemini renvoie 429 (RESOURCE_EXHAUSTED), avec attente croissante."""
+    for attempt, delay in enumerate([0, *RETRY_DELAYS]):
+        if delay:
+            print(f"  quota Gemini atteint, nouvel essai dans {delay} s (essai {attempt + 1})")
+            time.sleep(delay)
+        try:
+            return asyncio.run(_run(question, user_id))
+        except Exception as e:
+            if "RESOURCE_EXHAUSTED" not in str(e) and "429" not in str(e):
+                raise
+    raise RuntimeError("quota Gemini toujours atteint après plusieurs essais")
+
+
 def parse_citations(text: str, passages: list[dict]) -> tuple[list[dict], list[int]]:
     """Numéros [n] cités dans la réponse, résolus par le code. Renvoie (passages cités, numéros inventés)."""
     numbers: set[int] = set()
@@ -81,7 +98,7 @@ def evaluate(q: dict) -> te.Result:
     team = q["team"]
     user = TEAM_USER[team]
     start = time.perf_counter()
-    text, passages = asyncio.run(_run(q["question"], user))
+    text, passages = _run_with_retry(q["question"], user)
     latency = time.perf_counter() - start
 
     cited, _invented = parse_citations(text, passages)
