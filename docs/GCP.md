@@ -52,14 +52,14 @@ Réflexion (entretien) : sur Agent Engine, le `user_id` est transmis par l'appel
 
 | Notion | LangGraph (étapes 4-8) | ADK (étapes 12-14) |
 |---|---|---|
-| Agent / boucle d'outils | | |
-| Déclaration d'un outil | | |
-| État de la conversation | | |
-| Mémoire entre les tours | | |
-| Validation humaine | | |
-| Multi-agents | | |
-| Interface de test | | |
-| Évaluation intégrée | | |
+| Agent / boucle d'outils | Nœuds `agent` et `tools`, arête conditionnelle : c'est nous qui écrivons la boucle (étapes 4-5) | `LlmAgent` : ADK exécute la boucle modèle → outil → modèle à notre place ; on déclare juste le modèle, l'instruction et les outils |
+| Déclaration d'un outil | `@tool` (LangChain), liste passée à `bind_tools` ; docstring lue par le modèle | Fonction Python passée dans `tools=[...]` ; la docstring sert de description. Un paramètre `ToolContext` est fourni par ADK et n'apparaît pas dans la déclaration envoyée au modèle (c'est ainsi que search.py lit l'identité) |
+| État de la conversation | `AgentState` (TypedDict) avec le reducer `add_messages` | `Session` et son `state` : l'état est géré par le service de sessions, on ne le déclare pas dans un TypedDict |
+| Mémoire entre les tours | `InMemorySaver` + `thread_id` dans la config | Une session par conversation (identifiant de session) ; même principe, géré par ADK |
+| Validation humaine | `interrupt()` dans le nœud, reprise par `Command(resume=...)` (étape 5) | Non testé ici. ADK propose une confirmation d'outil : à vérifier dans la doc de la version installée (`adk` 2.x) |
+| Multi-agents | Superviseur à écrire (bonus de l'étape 5) | Agents imbriqués (`sub_agents`, ou un agent utilisé comme outil) : prévu par le cadre, non utilisé dans ce projet |
+| Interface de test | Aucune : on passe par `curl` ou par l'API FastAPI (étape 6) | `adk web` : chat, onglet des événements, graphe de l'agent, traces |
+| Évaluation intégrée | Notre `tests/test_eval.py` (critères et seuils écrits à la main) | `adk eval` avec des jeux d'évaluation : à comparer à notre test, non fait ici |
 | Déploiement | | |
 
 ## Tableau comparatif (à remplir à l'étape 15)
