@@ -16,7 +16,7 @@ from azure.identity import DefaultAzureCredential
 from dotenv import load_dotenv
 from langchain_azure_ai.chat_models import AzureAIOpenAIApiChatModel
 from langchain_mistralai import ChatMistralAI
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -69,6 +69,16 @@ class Settings(BaseSettings):
     entra_tenant_id: str = ""
     entra_audience: str = ""  # jetons v2 : l'identifiant client (GUID) de l'API
     entra_scope: str = "access_as_user"
+    # Serveur MCP en HTTP (étape 21) : écoute locale par défaut.
+    mcp_http_host: str = "127.0.0.1"
+    mcp_http_port: int = 8001
+
+    @model_validator(mode="after")
+    def _entra_requires_tenant_and_audience(self):
+        # Refus de démarrer plutôt que de vérifier des jetons contre un émetteur ou une audience vides.
+        if self.auth_mode == "entra" and not (self.entra_tenant_id and self.entra_audience):
+            raise ValueError("AUTH_MODE=entra exige ENTRA_TENANT_ID et ENTRA_AUDIENCE dans .env")
+        return self
 
     # Langfuse : lus aussi par le SDK via os.environ ; déclarés ici pour la validation et la doc.
     langfuse_public_key: str = ""

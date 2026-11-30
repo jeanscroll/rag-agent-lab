@@ -36,6 +36,10 @@ un faux qui renvoie la clé publique. Cas à couvrir : jeton valide ; expiré ; 
 audience ; mauvais émetteur ; portée absente ; signé par une autre clé ; algorithme HS256 ;
 rôle au nom invalide (ignoré) ; aucun rôle (identité sans équipe, donc aucun document).
 
+Tests : ISSUER et JWKS_URL sont calculés à l'import à partir de settings. Dans tests/test_auth.py,
+monkeypatchez ISSUER (lu à chaque appel) et JWKS_URL, et videz le cache de _jwks_client
+(`_jwks_client.cache_clear()`) : ne vérifiez jamais contre un vrai tenant depuis les tests.
+
 Réflexion (entretien) : le jeton dure environ une heure. Un utilisateur retiré d'un rôle à
 10 h garde-t-il ses accès jusqu'à 11 h ? Que proposez-vous ?
 """

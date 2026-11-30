@@ -17,7 +17,7 @@ Fil conducteur : **l'équipe vient toujours de l'identité vérifiée, jamais de
    - ou une petite application cliente publique avec MSAL (flux par code d'appareil). Plus long, mais c'est ce que ferait une vraie application.
    Décodez le jeton obtenu (jwt.ms, ou `jwt.decode(..., options={"verify_signature": False})` en local) et vérifiez `iss`, `aud`, `scp`, `roles`, `oid`, `exp` **avant** d'écrire le code.
 5. **Paquet** : `uv add "pyjwt[crypto]"` (en cas d'erreur de certificat : `--system-certs`).
-6. **Variables** : section « Bloc 6 » de `.env` (modèle dans `.env.example`). Aucune n'est secrète : l'API vérifie des jetons, elle n'en demande pas.
+6. **Variables** : section « Bloc 6 » de `.env` (modèle dans `.env.example`). Aucune n'est secrète : l'API vérifie des jetons, elle n'en demande pas. Avec `AUTH_MODE=entra`, l'application refuse de démarrer si `ENTRA_TENANT_ID` ou `ENTRA_AUDIENCE` est vide : c'est voulu, pour ne jamais vérifier de jetons contre une configuration incomplète.
 
 ## Étapes
 
@@ -39,7 +39,7 @@ Fil conducteur : **l'équipe vient toujours de l'identité vérifiée, jamais de
 1. **Émetteur `https://sts.windows.net/...` au lieu de `.../v2.0`** : l'API délivre des jetons v1. Corrigez le manifeste (étape « Avant de commencer », point 2), pas le code.
 2. **Audience** : en v2, `aud` vaut l'identifiant client de l'API (un GUID) ; en v1, l'URI `api://...`. Lisez le jeton, puis réglez `ENTRA_AUDIENCE`.
 3. **Pas de revendication `roles`** : l'utilisateur n'est affecté à aucun rôle, ou le jeton a été obtenu avant l'affectation. Redemandez un jeton.
-4. **Jeton pour Microsoft Graph** (`aud` = `00000003-...`) : vous avez demandé le mauvais scope. Ce jeton n'est pas fait pour votre API, et sa signature ne se vérifie d'ailleurs pas comme les autres.
+4. **Jeton pour Microsoft Graph** (`aud` = `00000003-...`) : vous avez demandé le mauvais scope. C'est un jeton signé par Entra ID comme les autres, mais il n'est pas destiné à votre API : `verify_token` le refuse à cause de l'audience (AuthError), et non de la signature.
 5. **Horloge** : un jeton « pas encore valide » ou « expiré » de quelques secondes vient d'un décalage d'horloge. PyJWT accepte une marge (`leeway`) : gardez-la petite.
 
 ## Réflexion (entretien)

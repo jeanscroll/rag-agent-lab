@@ -16,7 +16,8 @@ Consignes :
    Imports : mcp.server.auth.provider (AccessToken, TokenVerifier),
    mcp.server.auth.settings (AuthSettings), pydantic (AnyHttpUrl).
 2. Le serveur : FastMCP("rag-agent-lab-http", token_verifier=EntraTokenVerifier(),
-   auth=AuthSettings(issuer_url=<émetteur Entra v2>, resource_server_url=MCP_URL,
+   auth=AuthSettings(issuer_url=<ISSUER, importé de lab.auth : une seule définition>,
+   resource_server_url=MCP_URL,
    required_scopes=[settings.entra_scope]), host=HOST, port=PORT).
    Le SDK publie alors les métadonnées de ressource protégée (RFC 9728) sous
    /.well-known/oauth-protected-resource et répond 401 avec un en-tête WWW-Authenticate
@@ -55,14 +56,11 @@ Réflexion (entretien) :
   transmet-il (on-behalf-of) ? Pourquoi ne pas lui donner un jeton de service tout-puissant ?
 """
 
-import os
-
 from lab.config import settings
 
-HOST = os.getenv("MCP_HTTP_HOST", "127.0.0.1")
-PORT = int(os.getenv("MCP_HTTP_PORT", "8001"))
+HOST = settings.mcp_http_host
+PORT = settings.mcp_http_port
 MCP_URL = f"http://{HOST}:{PORT}/mcp"
-ISSUER = f"https://login.microsoftonline.com/{settings.entra_tenant_id}/v2.0"
 
 
 def _caller_groups() -> list[str]:
