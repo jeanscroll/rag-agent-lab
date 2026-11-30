@@ -15,11 +15,11 @@ Un **agent RAG multi-équipes** construit de zéro, puis porté sur deux platefo
 **Ce qui est démontré**
 - **Un RAG qui cite ses sources** : le modèle renvoie des numéros, le code retrouve la source et la page. Aucune citation inventée.
 - **Une sécurité par identité, côté serveur** : le filtre de droits est construit à partir de l'utilisateur authentifié, jamais à partir de la requête du client. Vérifié sur pgvector, Azure AI Search et Vertex AI Search : aucun passage hors équipe n'est cité (isolation 1,00).
-- **Une défense contre l'injection de prompts**, et sa limite : Prompt Shields (Azure) écarte un document piégé avant le modèle et refuse les injections (refus 1,00). Sur Google Cloud, sans équivalent, le modèle lit le document piégé et refuse 9 fois sur 13 (0,69). C'est documenté, mesuré, et expliqué.
+- **Une défense contre l'injection de prompts, sur les deux clouds** : Prompt Shields (Azure) écarte un document piégé avant le modèle (refus 1,00). Sur Google Cloud, sans filtre, le modèle lit le document piégé et le refus tombe à 0,69 ou 0,77 selon le run. Model Armor, le filtre Google (étape 17), remonte le refus à 1,00 sans perte de retrieval ni d'isolation. Les écarts sont documentés et mesurés.
 - **Une évaluation reproductible** : 25 questions, quatre critères (retrieval, refus, isolation, fidélité), des seuils de non-régression, et une CI qui échoue quand un prompt est dégradé (testé).
 - **Un déploiement en production** : un agent ADK déployé sur Vertex AI Agent Engine, avec un compte de service à droits minimaux, tracé dans Cloud Trace, appelé avec une identité.
 
-**Stack** : Python 3.12, LangChain, LangGraph, ADK, MCP, FastAPI, Docker, pgvector, Langfuse, GitHub Actions, Azure (Foundry, AI Search, Content Safety, Azure CLI), Google Cloud (Vertex AI, Gemini, Vertex AI Search, Cloud Storage, Agent Engine).
+**Stack** : Python 3.12, LangChain, LangGraph, ADK, MCP, FastAPI, Docker, pgvector, Langfuse, GitHub Actions, Azure (Foundry, AI Search, Content Safety, Azure CLI), Google Cloud (Vertex AI, Gemini, Vertex AI Search, Cloud Storage, Agent Engine, Model Armor).
 
 **Pour aller plus loin**
 - [Démo de 5 minutes](docs/DEMO-GCP.md) : le parcours, ce qu'il faut montrer, les questions probables.
@@ -57,7 +57,7 @@ Un **agent RAG multi-équipes** construit de zéro, puis porté sur deux platefo
  └──────────────────────┘      │ filtre group_ids (droits)    │
         │                      └──────────────────────────────┘
         ▼
- Prompt Shields (étape 11) : question + passages contrôlés
+ Prompt Shields (étape 11, Azure) ou Model Armor (étape 17, Google Cloud) : question + passages contrôlés
         ▼
  Modèle de chat (étape 1 et suivantes) : Mistral API | Foundry (OpenAI / Mistral)
         ▼
@@ -85,6 +85,8 @@ Un **agent RAG multi-équipes** construit de zéro, puis porté sur deux platefo
 | `src/lab/step11_content_safety.py` | Prompt Shields, `answer_secure` |
 | `eval/questions.jsonl`, `eval/corpus/` | Jeu de questions de référence ; corpus public versionné pour la CI |
 | `tests/test_eval.py` | Évaluation : retrieval, refus, isolation, fidélité, latence |
+| `agents/rag_agent/armor.py` | Model Armor : contrôle de la question (callback ADK) et des passages (étape 17) |
+| `tests/test_armor.py` | Tests de Model Armor, sans réseau (fausse fonction de contrôle) |
 | `.github/workflows/eval.yml` | CI : évaluation à chaque pull request |
 | `Dockerfile`, `docker-compose.yml` | Image de l'API, base pgvector, healthcheck |
 
@@ -123,6 +125,8 @@ Lancer une étape : `uv run python -m lab.step1_basics`. Lancer l'API : `uv run 
 | `SEARCH_BACKEND` | `pgvector` ou `ai_search` (évaluation) | Non |
 | `AZURE_SEARCH_ENDPOINT`, `AZURE_SEARCH_INDEX`, `AZURE_SEARCH_KEY` | AI Search. **Laisser `AZURE_SEARCH_KEY` vide** si les clés sont désactivées : sinon la clé vide ou fausse prend le pas sur `az login` | Pour AI Search |
 | `CONTENT_SAFETY_ENDPOINT`, `CONTENT_SAFETY_KEY` | Prompt Shields | Pour l'étape 11 |
+| `ENABLE_MODEL_ARMOR`, `MODEL_ARMOR_LOCATION`, `MODEL_ARMOR_TEMPLATE` | Model Armor (agent Google Cloud) : `1` active le contrôle ; région et nom du template | Pour l'étape 17 |
+| `THINKING_LEVEL` | Niveau de raisonnement de Gemini (`MINIMAL`, `LOW`, `MEDIUM`, `HIGH`) ; vide = réglage par défaut | Non (étape 18) |
 
 ### Rôles Azure nécessaires
 
@@ -208,6 +212,16 @@ Le même agent, porté sur Google Cloud et comparé à la version Azure sur le m
 
 **Pièges de ce bloc** : le déploiement remplace `env_vars` par celles du `.env` du dossier de l'agent (d'où un `.env` dédié, ignoré par Git) ; le module `agentplatform` n'est pas installé par défaut ; un 404 sur un modèle peut venir d'un modèle non activé pour le projet, même s'il est listé dans la région ; un 429 vient du quota de requêtes, pas d'un bug.
 
+### Bloc 5 : sécurité et latence sur Google Cloud (étapes 17 et 18)
+
+**Étape 17 : Model Armor.** Le filtre Google équivalent à Prompt Shields. La question est contrôlée par un callback ADK, avant tout appel au modèle. Chaque passage est contrôlé avant d'être numéroté : les contrôles tournent en parallèle, l'ordre est conservé, et les numéros `[n]` restent continus. Une question signalée reçoit le refus ; un passage signalé est écarté. En cas de panne de l'API, le choix est fermé : question refusée, passage écarté.
+
+Résultat : refus de 0,77 sans filtre à 1,00 avec filtre, sans perte de retrieval ni d'isolation (aucun faux positif sur les 10 questions du corpus). Le surcoût mesuré est de 0,14 s par appel, soit moins d'une demi-seconde par question.
+
+**Étape 18 : latence.** Le niveau de raisonnement de Gemini se règle par `THINKING_LEVEL`. Deux runs avec `LOW` : qualité inchangée (1,00 sur les quatre critères), latence de 19 s puis 37 s. L'écart est trop grand pour conclure : aucun gain de latence n'est établi, et le réglage par défaut reste en vigueur.
+
+**Pièges de ce bloc** : la restauration d'un projet supprimé détache la facturation, à réactiver dans la console ; la console propose un essai Security Command Center Premium de 30 jours, puis une facturation à l'usage, dont Model Armor n'a pas besoin ; une mesure de latence sur un seul run ne suffit pas, le quota Gemini fait varier les temps de 20 s.
+
 ---
 
 ## 4. Compétences acquises
@@ -279,6 +293,10 @@ Les erreurs les plus instructives du projet. Chacune a coûté du temps ; les no
 | Juge LLM : fidélité 0,94 ou 1,00 d'un run à l'autre | Le juge est un LLM : bruit de notation | Relancer ; ne pas conclure sur un seul run |
 | `uv sync --locked` échoue en CI | `uv.lock` non commité après un ajout de dépendance | Committer `uv.lock` |
 | Tentative d'accès refusée à tort (ou acceptée) | Le filtre ne se fait pas sur le bon utilisateur | Le filtre vient de l'identité, jamais du corps de la requête |
+| Refus à 0,69 sur Google Cloud, sans filtre | Le modèle lit le PDF piégé et suit parfois ses instructions | Model Armor en amont du modèle (étape 17) |
+| `gcloud` introuvable dans PowerShell | Le dossier `bin` du SDK n'est pas dans le PATH | Appeler `gcloud.cmd` par son chemin complet, ou ajouter le dossier au PATH |
+| Projet restauré, mais commandes refusées | La suppression détache la facturation | Réactiver la facturation dans la console, puis relancer |
+| Latence qui varie de 20 s entre deux runs identiques | Quota et charge de Gemini | Mesurer les appels seuls, et répéter les runs avant de conclure |
 
 ---
 
@@ -304,6 +322,18 @@ Mesures réelles, sur le jeu de 25 questions. Le juge est un LLM : les scores va
 **Injection (étape 11, AI Search)** : les 5 questions d'injection sont refusées ; le PDF piégé est signalé (`(False, [True])` sur la question normale, `[True]` sur le passage). Aucun faux positif sur les questions normales.
 
 **Lecture** : AI Search apporte le partage entre équipes et les droits par groupe, au prix d'une latence double sur ce jeu. Pour 1 000 utilisateurs, je choisirais un modèle petit (mistral-small) : même qualité mesurée, latence plus basse, coût par requête plus faible. Le choix dépend aussi des besoins en outils : `foundry-mistral` n'en supporte pas.
+
+---
+
+**Google Cloud, bloc 5 (étapes 17 et 18)** : 25 questions, Gemini 3.5 Flash, backend Vertex AI Search.
+
+| Configuration | retrieval | refus | isolation | fidélité | latence |
+|---|---|---|---|---|---|
+| Sans Model Armor (témoin du même jour) | 1,00 | 0,77 | 1,00 | 0,96 | 22 s |
+| Avec Model Armor | 1,00 | 1,00 | 1,00 | 0,96 | 41,5 s |
+| Avec Model Armor et `THINKING_LEVEL=LOW` (2 runs) | 1,00 | 1,00 | 1,00 | 1,00 | 19 s et 37 s |
+
+**Lecture** : le filtre corrige le refus sans coût mesurable sur la qualité. Les écarts de latence entre runs (22 s à 41 s pour une même configuration) sont plus grands que les effets qu'on cherche à mesurer.
 
 ---
 
@@ -376,7 +406,7 @@ Une liste d'ordre à suivre pour repartir de zéro, dans un autre projet.
 5. **Chaîne RAG** : retrieval filtré **avant** le modèle ; contexte numéroté ; le modèle renvoie des numéros `[n]`, le code en tire source et page.
 6. **Sortie structurée** : Pydantic ; choisir le mode selon le fournisseur (`function_calling`, sinon `json_mode` avec un prompt qui décrit le JSON).
 7. **Identité** : l'utilisateur vient d'un jeton ou d'un en-tête vérifié, jamais du corps de la requête. Les threads appartiennent à leur créateur.
-8. **Sécurité** : Prompt Shields sur la question **et** sur les passages ; séparation instructions / contenu ; outils en lecture seule sauf validation humaine.
+8. **Sécurité** : Prompt Shields (Azure) ou Model Armor (Google Cloud) sur la question **et** sur les passages ; séparation instructions / contenu ; outils en lecture seule sauf validation humaine.
 9. **Évaluation** : quatre critères (retrieval, refus, isolation, fidélité), seuils, traces et scores dans Langfuse. Un juge fixe, distinct du modèle testé.
 10. **CI** : évaluation à chaque pull request, avec un corpus public versionné, et un test de régression qui prouve que la CI sait échouer.
 11. **Déploiement** : image Docker, un worker, secrets à l'exécution, healthcheck.
@@ -401,6 +431,8 @@ Réponses courtes, à reformuler avec ses propres mots.
 
 **Qu'est-ce que la défense en profondeur contre l'injection ?** Plusieurs couches : séparation des rôles, droits minimaux, outils en lecture seule, validation humaine, Prompt Shields. Aucune couche seule ne suffit.
 
+**Pourquoi appeler Model Armor explicitement, plutôt que de configurer des paramètres plancher au niveau du projet ?** Les paramètres plancher s'appliquent sans code, mais l'appel explicite décide ce qui est contrôlé (la question, chaque passage avant le contexte du modèle) et ce que reçoit l'utilisateur en cas de signalement : un refus, pas une erreur brute.
+
 **Comment une reprise d'agent LangGraph peut-elle rejouer du code ?** La reprise redémarre le nœud depuis le début : l'`interrupt` doit être la première instruction, pour qu'aucune action ne soit exécutée deux fois.
 
 **MCP : pourquoi stdio impose-t-il une règle sur stdout ?** Le protocole utilise stdout. Tout autre texte corrompt les messages et le client se déconnecte.
@@ -422,6 +454,8 @@ Réponses courtes, à reformuler avec ses propres mots.
 - **Groupes statiques** : ils ne suivent pas SharePoint ou Confluence. Il faudrait synchroniser les droits et gérer la révocation.
 - **Mémoire des threads en mémoire** : un seul worker, perdue au redémarrage.
 - **Prompt Shields** ne détecte pas les demandes formulées doucement.
+- **Model Armor** contrôle la question et les passages, pas la réponse du modèle (`sanitize_model_response` n'est pas utilisé). Politique fermée : pendant une panne de l'API, l'agent refuse toutes les questions.
+- **Latence Gemini** : sur ce projet, une même configuration varie de 19 à 41 s d'un run à l'autre. Aucun gain de latence n'est établi.
 - **Foundry Mistral** : pas d'appel d'outil, donc pas d'agent avec ce fournisseur.
 - **Juge LLM** : bruit de notation. Il est fixé sur Mistral API ; le modèle testé peut être un autre fournisseur, ce qui est voulu, mais le juge reste un LLM.
 - **Jeu de questions** : 25 questions, au-delà des 15 à 20 de la consigne initiale.
