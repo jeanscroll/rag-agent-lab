@@ -48,6 +48,7 @@ from dotenv import load_dotenv
 from google.adk.agents import LlmAgent
 from google.adk.tools.mcp_tool import McpToolset
 from google.adk.tools.mcp_tool.mcp_session_manager import StdioConnectionParams
+from google.genai import types
 from mcp import StdioServerParameters
 
 from . import armor
@@ -91,12 +92,27 @@ def build_tools() -> list:
     return tools
 
 
+# Étape 18 : niveau de raisonnement du modèle (MINIMAL, LOW, MEDIUM, HIGH). Vide = réglage par défaut
+# du modèle, c'est la référence mesurée. Un seul réglage change à la fois, mesuré par l'évaluation.
+THINKING_LEVEL = os.getenv("THINKING_LEVEL", "").strip().upper()
+
+
+def build_generate_config() -> types.GenerateContentConfig | None:
+    """Config de génération : rien par défaut, sinon le niveau de raisonnement demandé."""
+    if not THINKING_LEVEL:
+        return None
+    return types.GenerateContentConfig(
+        thinking_config=types.ThinkingConfig(thinking_level=THINKING_LEVEL),
+    )
+
+
 root_agent = LlmAgent(
     name="rag_agent",
     model=GEMINI_MODEL,
     description="Assistant documentaire multi-équipes (bloc 4, Google Cloud).",
     instruction=INSTRUCTION,
     tools=build_tools(),
+    generate_content_config=build_generate_config(),
     # Étape 17 : filtre la question avant le modèle (Model Armor), seulement si ENABLE_MODEL_ARMOR=1.
     before_model_callback=armor.armor_before_model if armor.ENABLED else None,
 )

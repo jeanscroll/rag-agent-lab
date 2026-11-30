@@ -110,7 +110,7 @@ Réflexion (entretien) : le refus remonte-t-il à 1,00 ? Sinon, quelles question
 | Google Cloud | gemini-3.5-flash | Vertex AI Search | 1,00 | 0,69 | 1,00 | 0,88 | ~18 à 30 s (voir note) |
 | Google Cloud, témoin du même jour, sans Model Armor | gemini-3.5-flash | Vertex AI Search | 1,00 | 0,77 | 1,00 | 0,96 | 22 s (run isolé) |
 | Google Cloud + Model Armor (étape 17) | gemini-3.5-flash | Vertex AI Search | 1,00 | 1,00 | 1,00 | 0,96 | 41,5 s (run isolé, voir note) |
-| Google Cloud + Model Armor + réglage de latence (étape 18) | | Vertex AI Search | | | | | |
+| Google Cloud + Model Armor + réglage de latence (étape 18) | gemini-3.5-flash, thinking_level=LOW | Vertex AI Search | 1,00 | 1,00 | 1,00 | 1,00 (2 runs) | 19,4 s et 36,8 s : écart non significatif (voir note) |
 
 **Lecture.**
 - **Retrieval et isolation** : identiques sur les deux plateformes. Le partage entre équipes fonctionne sur AI Search (Azure comme Vertex), pas sur pgvector.
