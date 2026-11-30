@@ -8,6 +8,27 @@ Ce README est aussi un **carnet de révision** : ce qui a été fait, pourquoi, 
 
 ---
 
+## En bref
+
+Un **agent RAG multi-équipes** construit de zéro, puis porté sur deux plateformes cloud et comparé sur le même jeu d'évaluation.
+
+**Ce qui est démontré**
+- **Un RAG qui cite ses sources** : le modèle renvoie des numéros, le code retrouve la source et la page. Aucune citation inventée.
+- **Une sécurité par identité, côté serveur** : le filtre de droits est construit à partir de l'utilisateur authentifié, jamais à partir de la requête du client. Vérifié sur pgvector, Azure AI Search et Vertex AI Search : aucun passage hors équipe n'est cité (isolation 1,00).
+- **Une défense contre l'injection de prompts**, et sa limite : Prompt Shields (Azure) écarte un document piégé avant le modèle et refuse les injections (refus 1,00). Sur Google Cloud, sans équivalent, le modèle lit le document piégé et refuse 9 fois sur 13 (0,69). C'est documenté, mesuré, et expliqué.
+- **Une évaluation reproductible** : 25 questions, quatre critères (retrieval, refus, isolation, fidélité), des seuils de non-régression, et une CI qui échoue quand un prompt est dégradé (testé).
+- **Un déploiement en production** : un agent ADK déployé sur Vertex AI Agent Engine, avec un compte de service à droits minimaux, tracé dans Cloud Trace, appelé avec une identité.
+
+**Stack** : Python 3.12, LangChain, LangGraph, ADK, MCP, FastAPI, Docker, pgvector, Langfuse, GitHub Actions, Azure (Foundry, AI Search, Content Safety, Azure CLI), Google Cloud (Vertex AI, Gemini, Vertex AI Search, Cloud Storage, Agent Engine).
+
+**Pour aller plus loin**
+- [Démo de 5 minutes](docs/DEMO-GCP.md) : le parcours, ce qu'il faut montrer, les questions probables.
+- [Tableau comparatif Azure / GCP](docs/GCP.md) : les mesures et leurs causes.
+- [Capture d'une trace de l'agent déployé](docs/images/gcp-agent-trace.png) : trois appels à Gemini, un appel à l'outil de recherche.
+- [Carnet de révision](#8-refaire-un-rag--la-recette) : la recette pour refaire un RAG, et les pièges rencontrés.
+
+---
+
 ## Sommaire
 
 1. [Vue d'ensemble](#1-vue-densemble)
@@ -170,6 +191,22 @@ Les scores partent dans Langfuse, sur la trace. Le test échoue si une moyenne p
 **Étape 10 : AI Search et droits.** Chaque passage porte `group_ids` (son équipe et les partages). La requête construit son filtre **à partir de l'utilisateur**, jamais du client : `group_ids/any(g: search.in(g, 'groupes'))`, avec `preFilter`. L'API lit l'identité dans `X-User-Id` ; le champ `team` du corps est ignoré ; un thread appartient à son créateur.
 
 **Étape 11 : Prompt Shields.** La question et chaque passage sont contrôlés (lots de 5). Un passage signalé est écarté **avant** le modèle ; une question signalée reçoit un refus. Défense en profondeur documentée plus bas.
+
+### Bloc 4 : Google Cloud (étapes 12 à 16)
+
+Le même agent, porté sur Google Cloud et comparé à la version Azure sur le même jeu d'évaluation.
+
+**Étape 12 : ADK.** `LlmAgent` avec Gemini 3.5 Flash sur Vertex AI, session par conversation (la mémoire est gérée par ADK), interface `adk web` avec onglet des événements. Tableau d'équivalences LangGraph / ADK rempli dans `docs/GCP.md`.
+
+**Étape 13 : Vertex AI Search, avec droits.** Les PDF sont dans Cloud Storage, avec leur équipe et leurs groupes de partage en métadonnées (JSONL, identifiants stables). L'import est en mode FULL, avec comptage des succès et des échecs. L'outil `search_docs` construit le filtre `group_ids` à partir du contexte de l'utilisateur : alice (juridique) ne reçoit jamais de passage `numerique/`.
+
+**Étape 14 : serveur MCP réutilisé.** `list_teams` est appelé via le serveur MCP du bloc 1, sans modifier le serveur. Le `search_docs` du serveur n'est pas exposé à l'agent : il prend l'équipe en argument, et le modèle pourrait la choisir.
+
+**Étape 15 : évaluation comparée.** L'agent ADK passe les mêmes 25 questions, avec les mêmes critères et le même juge. Résultats : retrieval 1,00 et isolation 1,00 comme sur Azure ; refus 0,69 contre 1,00 (pas d'équivalent de Prompt Shields côté GCP) ; fidélité 0,88. Le quota Gemini a imposé des attentes, traitées par un nouvel essai avec délai croissant.
+
+**Étape 16 : déploiement sur Agent Engine.** Déploiement avec `adk deploy agent_engine`, compte de service dédié et à droits minimaux, traces dans Cloud Trace (OpenTelemetry). Un script appelle l'agent déployé pour un utilisateur donné et vérifie la mémoire de session. Le coût du mois de test : 0,01 € de modèle.
+
+**Pièges de ce bloc** : le déploiement remplace `env_vars` par celles du `.env` du dossier de l'agent (d'où un `.env` dédié, ignoré par Git) ; le module `agentplatform` n'est pas installé par défaut ; un 404 sur un modèle peut venir d'un modèle non activé pour le projet, même s'il est listé dans la région ; un 429 vient du quota de requêtes, pas d'un bug.
 
 ---
 
