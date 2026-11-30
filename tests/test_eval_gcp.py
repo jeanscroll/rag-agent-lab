@@ -130,8 +130,7 @@ def print_table(results: list[te.Result]) -> None:
 
 def print_failures(results: list[te.Result]) -> None:
     """Réponses des questions en échec (refus ou fidélité sous 1), pour diagnostiquer."""
-    print("
-" + "=" * 100)
+    print("\n" + "=" * 100)
     print("DÉTAIL DES ÉCHECS (refus ou fidélité < 1)")
     for r in results:
         refus = r.scores["refus"]
