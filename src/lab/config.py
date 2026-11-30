@@ -64,6 +64,12 @@ class Settings(BaseSettings):
     vertex_search_location: str = "eu"
     vertex_search_datastore: str = ""
 
+    # Bloc 6 : identité Entra ID (étapes 19 à 21). Rien de secret : on vérifie des jetons.
+    auth_mode: Literal["simulated", "entra"] = "simulated"  # simulated = X-User-Id (CI, évaluation)
+    entra_tenant_id: str = ""
+    entra_audience: str = ""  # jetons v2 : l'identifiant client (GUID) de l'API
+    entra_scope: str = "access_as_user"
+
     # Langfuse : lus aussi par le SDK via os.environ ; déclarés ici pour la validation et la doc.
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
