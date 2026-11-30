@@ -41,6 +41,7 @@ import os
 import re
 
 from google.adk.tools import ToolContext
+from google.cloud import discoveryengine_v1 as de
 
 REFUSAL = "Je ne trouve pas cette information dans les documents"
 K = 4
@@ -55,18 +56,28 @@ USER_GROUPS = {
     "erin": ["test"],  # équipe de test : contient le PDF piégé (étape 11)
 }
 
-# Exemple : projects/<numéro>/locations/eu/collections/default_collection/dataStores/<id>/servingConfigs/default_config
-SERVING_CONFIG = os.getenv("VERTEX_SEARCH_SERVING_CONFIG", "")
+PROJECT = os.getenv("GOOGLE_CLOUD_PROJECT", "")
+LOCATION = os.getenv("VERTEX_SEARCH_LOCATION", "eu")
+DATASTORE = os.getenv("VERTEX_SEARCH_DATASTORE", "")
+# projects/<projet>/locations/eu/collections/default_collection/dataStores/<id>/servingConfigs/default_config
+SERVING_CONFIG = (
+    f"projects/{PROJECT}/locations/{LOCATION}/collections/default_collection"
+    f"/dataStores/{DATASTORE}/servingConfigs/default_config"
+)
+API_ENDPOINT = f"{LOCATION}-discoveryengine.googleapis.com"
 
 
 def user_groups(user_id: str) -> list[str]:
     """Groupes de l'utilisateur ; inconnu -> liste vide."""
-    raise NotImplementedError
+    return USER_GROUPS.get(user_id, [])
 
 
 def security_filter(groups: list[str]) -> str:
     """Filtre Vertex AI Search sur group_ids ; ValueError si un groupe est invalide."""
-    raise NotImplementedError
+    for g in groups:
+        if not GROUP_RE.match(g):
+            raise ValueError(f"nom de groupe invalide : {g!r}")
+    return "group_ids: ANY(" + ", ".join(f'"{g}"' for g in groups) + ")"
 
 
 def search_docs(question: str, tool_context: ToolContext) -> dict:
@@ -78,4 +89,35 @@ def search_docs(question: str, tool_context: ToolContext) -> dict:
     Args:
         question: la question de l'utilisateur, reformulée si besoin pour la recherche.
     """
-    raise NotImplementedError
+    # L'identité vient du contexte ADK, jamais d'un argument du modèle.
+    user_id = getattr(tool_context, "user_id", None) or tool_context.invocation_context.user_id
+    groups = user_groups(user_id)
+    if not groups:
+        return {"passages": [], "message": REFUSAL}
+
+    client = de.SearchServiceClient(client_options={"api_endpoint": API_ENDPOINT})
+    request = de.SearchRequest(
+        serving_config=SERVING_CONFIG,
+        query=question,
+        page_size=K,
+        filter=security_filter(groups),
+        content_search_spec=de.SearchRequest.ContentSearchSpec(
+            search_result_mode=de.SearchRequest.ContentSearchSpec.SearchResultMode.CHUNKS,
+        ),
+    )
+    passages = []
+    for n, result in enumerate(client.search(request=request), start=1):
+        chunk = result.chunk
+        uri = chunk.document_metadata.uri  # gs://bucket/equipe/fichier.pdf
+        source = uri.split("/", 3)[3]
+        passages.append(
+            {
+                "n": n,
+                "source": source,
+                "page": chunk.page_span.page_start or 1,
+                "texte": chunk.content,
+            }
+        )
+    if not passages:
+        return {"passages": [], "message": REFUSAL}
+    return {"passages": passages}
