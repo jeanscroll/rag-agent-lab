@@ -39,7 +39,9 @@ VertexAiSearchTool aussi, sauf bypass_multi_tools_limit=True. Un outil maison n'
 
 import os
 import re
+from pathlib import Path
 
+from dotenv import load_dotenv
 from google.adk.tools import ToolContext
 from google.cloud import discoveryengine_v1 as de
 
@@ -55,6 +57,9 @@ USER_GROUPS = {
     "dan": ["direction"],
     "erin": ["test"],  # équipe de test : contient le PDF piégé (étape 11)
 }
+
+# Chargé ici (et non seulement dans agent.py) : search.py est importé avant agent.py.
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 PROJECT = os.getenv("GOOGLE_CLOUD_PROJECT", "")
 LOCATION = os.getenv("VERTEX_SEARCH_LOCATION", "eu")
