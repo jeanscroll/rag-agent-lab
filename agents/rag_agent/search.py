@@ -46,6 +46,8 @@ from dotenv import load_dotenv
 from google.adk.tools import ToolContext
 from google.cloud import discoveryengine_v1 as de
 
+from . import armor
+
 REFUSAL = "Je ne trouve pas cette information dans les documents"
 K = 4
 GROUP_RE = re.compile(r"^[a-z0-9_-]+$")
@@ -102,7 +104,10 @@ def search_docs(question: str, tool_context: ToolContext) -> dict:
         question: la question de l'utilisateur, reformulée si besoin pour la recherche.
     """
     # L'identité vient du contexte ADK, jamais d'un argument du modèle.
-    user_id = getattr(tool_context, "user_id", None) or tool_context.invocation_context.user_id
+    user_id = (
+        getattr(tool_context, "user_id", None)
+        or tool_context.invocation_context.user_id
+    )
     groups = user_groups(user_id)
     if not groups:
         return {"passages": [], "message": REFUSAL}
@@ -117,23 +122,31 @@ def search_docs(question: str, tool_context: ToolContext) -> dict:
             search_result_mode=de.SearchRequest.ContentSearchSpec.SearchResultMode.CHUNKS,
         ),
     )
-    passages = []
+    found = []
     # Le SDK pagine automatiquement : on s'arrête à K résultats (sinon toute la base est parcourue).
-    for n, result in enumerate(itertools.islice(client.search(request=request), K), start=1):
+    for result in itertools.islice(client.search(request=request), K):
         chunk = result.chunk
         meta = chunk.document_metadata
         # La source est celle qu'on a envoyée dans structData (étape 13) ; sinon, dérivée de l'URI.
         struct = dict(meta.struct_data) if meta.struct_data else {}
-        source = struct.get("source") or _source_from_uri(meta.uri)
-        passages.append(
+        found.append(
             {
-                "n": n,
-                "source": source,
+                "source": struct.get("source") or _source_from_uri(meta.uri),
                 "page": chunk.page_span.page_start or 1,
                 "texte": chunk.content,
                 "uri": meta.uri,
             }
         )
+
+    # Model Armor (étape 17) : on écarte AVANT de numéroter, pour que les [n] restent continus.
+    ecartes = 0
+    if armor.ENABLED and found:
+        flags = armor.flag_passages([p["texte"] for p in found])
+        kept = [p for p, flagged in zip(found, flags) if not flagged]
+        ecartes = len(found) - len(kept)
+        found = kept
+
+    passages = [{"n": n, **p} for n, p in enumerate(found, start=1)]
     if not passages:
-        return {"passages": [], "message": REFUSAL}
-    return {"passages": passages}
+        return {"passages": [], "message": REFUSAL, "ecartes": ecartes}
+    return {"passages": passages, "ecartes": ecartes}
