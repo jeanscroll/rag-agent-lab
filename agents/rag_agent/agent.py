@@ -46,6 +46,9 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from google.adk.agents import LlmAgent
+from google.adk.tools.mcp_tool import McpToolset
+from google.adk.tools.mcp_tool.mcp_session_manager import StdioConnectionParams
+from mcp import StdioServerParameters
 
 from .search import REFUSAL, search_docs
 
@@ -65,8 +68,26 @@ INSTRUCTION = (
 
 
 def build_tools() -> list:
-    """Outils de l'agent : search_docs (étape 13). Le serveur MCP viendra à l'étape 14 (ENABLE_MCP)."""
-    return [search_docs]
+    """Outils de l'agent : search_docs (étape 13), et list_teams via MCP si ENABLE_MCP=1 (étape 14).
+
+    Seul list_teams est exposé depuis le serveur MCP : son search_docs prend `team` en argument,
+    le modèle pourrait donc choisir l'équipe. Ici, l'équipe vient de l'identité (search.py).
+    """
+    tools: list = [search_docs]
+    if ENABLE_MCP:
+        tools.append(
+            McpToolset(
+                connection_params=StdioConnectionParams(
+                    server_params=StdioServerParameters(
+                        command="uv",
+                        args=["run", "python", "-m", "lab.mcp_server"],
+                        cwd=str(ROOT_DIR),
+                    )
+                ),
+                tool_filter=["list_teams"],
+            )
+        )
+    return tools
 
 
 root_agent = LlmAgent(
