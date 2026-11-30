@@ -37,6 +37,7 @@ Piège documenté : VertexAiRagRetrieval (RAG Engine) doit être le SEUL outil d
 VertexAiSearchTool aussi, sauf bypass_multi_tools_limit=True. Un outil maison n'a pas cette limite.
 """
 
+import itertools
 import os
 import re
 from pathlib import Path
@@ -117,7 +118,8 @@ def search_docs(question: str, tool_context: ToolContext) -> dict:
         ),
     )
     passages = []
-    for n, result in enumerate(client.search(request=request), start=1):
+    # Le SDK pagine automatiquement : on s'arrête à K résultats (sinon toute la base est parcourue).
+    for n, result in enumerate(itertools.islice(client.search(request=request), K), start=1):
         chunk = result.chunk
         meta = chunk.document_metadata
         # La source est celle qu'on a envoyée dans structData (étape 13) ; sinon, dérivée de l'URI.
