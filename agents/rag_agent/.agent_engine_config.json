@@ -1,0 +1,13 @@
+{
+  "python_version": "3.12",
+  "service_account": "rag-agent-sa@rag-agent-lab-516215.iam.gserviceaccount.com",
+  "env_vars": {
+    "GOOGLE_GENAI_USE_VERTEXAI": "TRUE",
+    "GOOGLE_CLOUD_PROJECT": "rag-agent-lab-516215",
+    "GOOGLE_CLOUD_LOCATION": "europe-west3",
+    "GEMINI_MODEL": "gemini-3.5-flash",
+    "VERTEX_SEARCH_LOCATION": "eu",
+    "VERTEX_SEARCH_DATASTORE": "rag-lab-corpus_1796029476208",
+    "ENABLE_MCP": "0"
+  }
+}

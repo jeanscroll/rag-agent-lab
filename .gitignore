@@ -6,3 +6,6 @@ __pycache__/
 .ruff_cache/
 data/docs/*
 !data/docs/.gitkeep
+
+# sessions locales de adk web
+.adk/
