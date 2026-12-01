@@ -44,9 +44,12 @@ Réflexion (entretien) : le jeton dure environ une heure. Un utilisateur retiré
 10 h garde-t-il ses accès jusqu'à 11 h ? Que proposez-vous ?
 """
 
+import functools
 import logging
 import re
 from dataclasses import dataclass, field
+
+import jwt
 
 from lab.config import settings
 
@@ -69,13 +72,57 @@ class Identity:
     user_id: str  # revendication oid
     name: str  # pour l'affichage et les journaux, jamais pour les droits
     groups: list[str] = field(default_factory=list)  # équipes, depuis les rôles d'application
+    client_id: str = ""  # application qui a demandé le jeton (azp, ou appid en v1)
+    expires_at: int | None = None  # échéance du jeton (exp), en secondes depuis l'époque
 
 
-def _jwks_client():
-    """Client des clés publiques d'Entra ID, unique par processus."""
-    raise NotImplementedError("Étape 19, consigne 2")
+@functools.cache
+def _jwks_client() -> jwt.PyJWKClient:
+    """Client des clés publiques d'Entra ID, unique par processus (il garde les clés en cache)."""
+    return jwt.PyJWKClient(JWKS_URL)
 
 
 def verify_token(token: str) -> Identity:
     """Vérifie un jeton d'accès Entra ID et renvoie l'identité ; AuthError sinon."""
-    raise NotImplementedError("Étape 19, consigne 3")
+    try:
+        signing_key = _jwks_client().get_signing_key_from_jwt(token)
+        # algorithms fixé à RS256 : l'en-tête du jeton ne choisit jamais l'algorithme.
+        claims = jwt.decode(
+            token,
+            signing_key.key,
+            algorithms=["RS256"],
+            audience=settings.entra_audience,
+            issuer=ISSUER,
+            options={"require": ["exp", "iat", "aud", "iss"]},
+            leeway=30,  # décalage d'horloge uniquement
+        )
+    except jwt.PyJWTError as exc:
+        # Détail dans les journaux seulement : l'appelant ne doit pas savoir pourquoi.
+        log.info("jeton refusé : %s", exc)
+        raise AuthError("jeton invalide") from exc
+
+    scopes = str(claims.get("scp", "")).split()
+    if settings.entra_scope not in scopes:
+        log.info("jeton refusé : portée %r absente", settings.entra_scope)
+        raise AuthError("portée insuffisante")
+
+    user_id = claims.get("oid")
+    if not user_id:
+        log.info("jeton refusé : revendication oid absente")
+        raise AuthError("jeton invalide")
+
+    roles = claims.get("roles", [])
+    groups = []
+    for role in roles if isinstance(roles, list) else []:
+        if isinstance(role, str) and GROUP_RE.match(role):
+            groups.append(role)
+        else:
+            log.warning("rôle ignoré (nom invalide) : %r", role)
+
+    return Identity(
+        user_id=str(user_id),
+        name=str(claims.get("name", "")),
+        groups=sorted(groups),
+        client_id=str(claims.get("azp") or claims.get("appid") or ""),
+        expires_at=int(claims["exp"]),
+    )

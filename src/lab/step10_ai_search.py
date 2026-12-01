@@ -209,9 +209,13 @@ def security_filter(groups: list[str]) -> str:
     return f"group_ids/any(g: search.in(g, '{','.join(groups)}'))"
 
 
-def search(question: str, user_id: str, k: int = 4) -> list[dict]:
-    """Recherche hybride (texte + vecteur) avec reranking sémantique, filtrée par les droits de l'utilisateur."""
-    groups = user_groups(user_id)
+def search(question: str, user_id: str, k: int = 4, groups: list[str] | None = None) -> list[dict]:
+    """Recherche hybride (texte + vecteur) avec reranking sémantique, filtrée par les droits de l'utilisateur.
+
+    `groups` vient du jeton vérifié (étape 20) ; sans lui, la table USER_GROUPS sert de repli.
+    """
+    if groups is None:
+        groups = user_groups(user_id)
     if not groups:
         return []
     vector = get_embeddings().embed_query(question)
@@ -240,14 +244,16 @@ def search(question: str, user_id: str, k: int = 4) -> list[dict]:
     ]
 
 
-def retrieve_docs_for_user(question: str, user_id: str, k: int = 4) -> list[Document]:
+def retrieve_docs_for_user(
+    question: str, user_id: str, k: int = 4, groups: list[str] | None = None
+) -> list[Document]:
     """Passages accessibles à cet utilisateur, au format Document (droits appliqués par search())."""
     return [
         Document(
             page_content=r["contenu"],
             metadata={"source": r["source"], "page": r["page"], "team": r["team"]},
         )
-        for r in search(question, user_id, k=k)
+        for r in search(question, user_id, k=k, groups=groups)
     ]
 
 
@@ -256,9 +262,9 @@ def retrieve_docs(question: str, team: str, k: int = 4) -> list[Document]:
     return retrieve_docs_for_user(question, TEAM_USER[team], k=k)
 
 
-def answer_for_user(question: str, user_id: str) -> RagAnswer:
+def answer_for_user(question: str, user_id: str, groups: list[str] | None = None) -> RagAnswer:
     """Réponse à partir des seuls passages accessibles à cet utilisateur (identité, pas équipe)."""
-    docs = retrieve_docs_for_user(question, user_id)
+    docs = retrieve_docs_for_user(question, user_id, groups=groups)
     if not docs:
         return RagAnswer(reponse=REFUSAL, citations=[])
     llm_out: LlmAnswer = (PROMPT | structured_chat_model(LlmAnswer)).invoke(
