@@ -56,6 +56,16 @@ Réflexion (entretien) :
   transmet-il (on-behalf-of) ? Pourquoi ne pas lui donner un jeton de service tout-puissant ?
 """
 
+import asyncio
+
+from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.provider import AccessToken, TokenVerifier
+from mcp.server.auth.settings import AuthSettings
+from mcp.server.fastmcp import FastMCP
+
+from lab import auth
+from lab import step10_ai_search as s10
+from lab.auth import ISSUER, AuthError
 from lab.config import settings
 
 HOST = settings.mcp_http_host
@@ -63,10 +73,75 @@ PORT = settings.mcp_http_port
 MCP_URL = f"http://{HOST}:{PORT}/mcp"
 
 
+class EntraTokenVerifier(TokenVerifier):
+    """Vérifie le jeton Bearer avec lab.auth ; un jeton refusé donne None (le SDK répond 401)."""
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        try:
+            # La vérification peut charger les clés d'Entra ID (réseau) : hors de la boucle d'événements.
+            identity = await asyncio.to_thread(auth.verify_token, token)
+        except AuthError:
+            return None
+        return AccessToken(
+            token=token,
+            client_id=identity.client_id,
+            scopes=[settings.entra_scope],
+            expires_at=identity.expires_at,
+            subject=identity.user_id,
+            claims={"groups": identity.groups, "name": identity.name},
+        )
+
+
+mcp = FastMCP(
+    "rag-agent-lab-http",
+    token_verifier=EntraTokenVerifier(),
+    auth=AuthSettings(
+        issuer_url=ISSUER,
+        resource_server_url=MCP_URL,
+        required_scopes=[settings.entra_scope],
+        # L'audience est vérifiée par lab.auth.verify_token : pas de contrôle en plus ici.
+        validate_token_resource=False,
+    ),
+    host=HOST,
+    port=PORT,
+)
+
+
 def _caller_groups() -> list[str]:
     """Équipes de l'appelant, lues dans le jeton vérifié de la requête en cours."""
-    raise NotImplementedError("Étape 21, consigne 3")
+    token = get_access_token()
+    if token is None or not token.claims:
+        return []
+    groups = token.claims.get("groups", [])
+    return list(groups) if isinstance(groups, list) else []
+
+
+def _caller_subject() -> str:
+    token = get_access_token()
+    return (token.subject or "") if token else ""
+
+
+@mcp.tool()
+def search_docs(question: str, k: int = 4) -> list[dict]:
+    """Cherche dans les documents auxquels l'appelant a accès. Renvoie des passages numérotés.
+
+    Pas de paramètre d'équipe : les droits viennent du jeton de l'appelant.
+    """
+    groups = _caller_groups()
+    if not groups:
+        return []
+    results = s10.search(question, _caller_subject(), k=max(1, min(k, 10)), groups=groups)
+    return [
+        {"n": n, "source": r["source"], "page": r["page"], "texte": r["contenu"]}
+        for n, r in enumerate(results, start=1)
+    ]
+
+
+@mcp.tool()
+def list_teams() -> list[str]:
+    """Équipes de l'appelant. Jamais la liste complète de la base."""
+    return sorted(set(_caller_groups()))
 
 
 if __name__ == "__main__":
-    raise NotImplementedError("Étape 21, consignes 1, 2, 4 et 5")
+    mcp.run(transport="streamable-http")

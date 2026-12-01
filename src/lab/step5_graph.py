@@ -52,6 +52,8 @@ APPROBATIONS = {"oui", "yes", "ok", "true"}
 class AgentState(TypedDict):
     messages: Annotated[list[BaseMessage], add_messages]
     user_id: str  # utilisateur authentifié : détermine les droits de recherche
+    # Équipes de l'utilisateur, depuis son jeton vérifié (étape 20). Rafraîchies à chaque requête.
+    groups: list[str]
     # Citations des recherches du dernier passage dans "tools" (remplacées à chaque fois).
     citations: list[dict]
 
@@ -90,7 +92,7 @@ def tools_node(state: AgentState, config: RunnableConfig) -> dict:
                 )
             )
             continue
-        tool_message = execute_tool(call, state["user_id"], config)
+        tool_message = execute_tool(call, state["user_id"], config, groups=state.get("groups"))
         messages.append(tool_message)
         citations.extend(tool_message.artifact or [])
     return {"messages": messages, "citations": citations}

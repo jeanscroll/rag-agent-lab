@@ -32,17 +32,20 @@ import json
 import uuid
 from collections.abc import Iterator
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
 import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from langchain_core.messages import HumanMessage
 from langfuse.langchain import CallbackHandler
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field
 
+from lab import auth
+from lab.auth import AuthError, Identity
 from lab.config import settings
 from lab.step5_graph import build_graph
 from lab.step10_ai_search import USER_GROUPS
@@ -90,11 +93,50 @@ def get_graph():
     return build_graph()
 
 
-def current_user(x_user_id: str | None = Header(default=None)) -> str:
-    """Identité de la requête : l'en-tête X-User-Id, vérifié contre les utilisateurs connus."""
+MSG_AUTH_REQUIRED = "Authentification requise."
+_bearer = HTTPBearer(auto_error=False)
+
+
+def _unauthorized() -> HTTPException:
+    # Message générique : l'appelant ne doit pas savoir pourquoi son jeton est refusé.
+    return HTTPException(
+        status_code=401, detail=MSG_AUTH_REQUIRED, headers={"WWW-Authenticate": "Bearer"}
+    )
+
+
+def current_identity(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)] = None,
+    x_user_id: str | None = Header(default=None),
+) -> Identity:
+    """Identité de la requête.
+
+    AUTH_MODE=entra : jeton Bearer Entra ID, vérifié ; les équipes viennent du jeton.
+    AUTH_MODE=simulated : en-tête X-User-Id, contre la table USER_GROUPS (CI, évaluation).
+    """
+    if settings.auth_mode == "entra":
+        if credentials is None:
+            raise _unauthorized()
+        try:
+            return auth.verify_token(credentials.credentials)
+        except AuthError as e:
+            raise _unauthorized() from e
     if not x_user_id or x_user_id not in USER_GROUPS:
-        raise HTTPException(status_code=401, detail="Utilisateur inconnu ou non authentifié.")
-    return x_user_id
+        raise _unauthorized()
+    return Identity(user_id=x_user_id, name=x_user_id, groups=list(USER_GROUPS[x_user_id]))
+
+
+# Dépendance des routes : l'identité vérifiée de la requête (Annotated, sans appel dans la signature).
+CurrentIdentity = Annotated[Identity, Depends(current_identity)]
+
+
+def _inputs(question: str, identity: Identity) -> dict:
+    """Entrée du graphe : l'utilisateur et ses équipes viennent du jeton, jamais du corps."""
+    return {
+        "messages": [HumanMessage(question)],
+        "user_id": identity.user_id,
+        "groups": identity.groups,
+        "citations": [],
+    }
 
 
 def _config(thread_id: str) -> dict:
@@ -180,31 +222,33 @@ def health() -> dict:
 
 
 @app.post("/ask", response_model=AskResponse)
-def ask(req: AskRequest, user_id: str = Depends(current_user)) -> AskResponse:
+def ask(req: AskRequest, identity: CurrentIdentity) -> AskResponse:
     graph = get_graph()
     thread_id = req.thread_id or uuid.uuid4().hex
-    _check_owner(graph, thread_id, user_id)
-    inputs = {"messages": [HumanMessage(req.question)], "user_id": user_id, "citations": []}
+    _check_owner(graph, thread_id, identity.user_id)
+    inputs = _inputs(req.question, identity)
     result = _call_model(lambda: graph.invoke(inputs, _config(thread_id)))
     return _to_response(graph, thread_id, result)
 
 
 @app.post("/ask/resume", response_model=AskResponse)
-def resume(req: ResumeRequest, user_id: str = Depends(current_user)) -> AskResponse:
+def resume(req: ResumeRequest, identity: CurrentIdentity) -> AskResponse:
     graph = get_graph()
-    _check_owner(graph, req.thread_id, user_id)
+    _check_owner(graph, req.thread_id, identity.user_id)
     if not _awaiting(graph, req.thread_id):
         raise HTTPException(status_code=409, detail="Aucune confirmation en attente pour ce thread.")
+    # Les droits sont relus à chaque requête : une reprise n'utilise pas les équipes d'il y a une heure.
+    graph.update_state(_state_config(req.thread_id), {"groups": identity.groups})
     result = _call_model(lambda: graph.invoke(Command(resume=req.decision), _config(req.thread_id)))
     return _to_response(graph, req.thread_id, result)
 
 
 @app.post("/ask/stream")
-def ask_stream(req: AskRequest, user_id: str = Depends(current_user)) -> StreamingResponse:
+def ask_stream(req: AskRequest, identity: CurrentIdentity) -> StreamingResponse:
     graph = get_graph()
     thread_id = req.thread_id or uuid.uuid4().hex
-    _check_owner(graph, thread_id, user_id)
-    inputs = {"messages": [HumanMessage(req.question)], "user_id": user_id, "citations": []}
+    _check_owner(graph, thread_id, identity.user_id)
+    inputs = _inputs(req.question, identity)
 
     def events() -> Iterator[str]:
         try:

@@ -44,6 +44,8 @@ MAX_TOURS = 3
 
 # Utilisateur de la requête en cours : fixé par le code (jamais par le modèle).
 CURRENT_USER: ContextVar[str] = ContextVar("current_user")
+# Équipes de l'utilisateur, depuis le jeton vérifié (étape 20). None : repli sur la table.
+CURRENT_GROUPS: ContextVar[list[str] | None] = ContextVar("current_groups", default=None)
 
 
 @tool(response_format="content_and_artifact")
@@ -54,7 +56,7 @@ def search_docs(question: str) -> tuple[str, list[dict]]:
     (recommandations de la CNIL, IA dans les administrations, missions, etc.).
     Renvoie la réponse et ses sources.
     """
-    answer = s10.answer_for_user(question, CURRENT_USER.get())
+    answer = s10.answer_for_user(question, CURRENT_USER.get(), groups=CURRENT_GROUPS.get())
     sources = "; ".join(f"{c.source}, p. {c.page}" for c in answer.citations) or "aucune"
     # Le texte va au modèle ; les citations (artifact) vont au code, pas au modèle.
     content = f"{answer.reponse}\nSources : {sources}"
@@ -114,7 +116,9 @@ def build_agent():
     return get_chat_model().bind_tools(TOOLS)
 
 
-def execute_tool(call: dict, user_id: str, config: dict) -> ToolMessage:
+def execute_tool(
+    call: dict, user_id: str, config: dict, groups: list[str] | None = None
+) -> ToolMessage:
     """Exécute un appel d'outil demandé par le modèle et renvoie son ToolMessage.
 
     L'utilisateur vient de la requête, jamais du modèle : il est posé dans CURRENT_USER
@@ -126,6 +130,7 @@ def execute_tool(call: dict, user_id: str, config: dict) -> ToolMessage:
     if name == "search_docs":
         args = {"question": str(args.get("question", ""))}
     token = CURRENT_USER.set(user_id)
+    groups_token = CURRENT_GROUPS.set(groups)
     try:
         # Invoquer avec un ToolCall renvoie un ToolMessage, avec son artifact éventuel.
         tool_call = {"name": name, "args": args, "id": call["id"], "type": "tool_call"}
@@ -133,6 +138,7 @@ def execute_tool(call: dict, user_id: str, config: dict) -> ToolMessage:
     except Exception as e:  # noqa: BLE001 - voulu : le modèle reçoit l'erreur et peut corriger son appel
         return ToolMessage(content=f"Erreur de l'outil {name} : {e}", tool_call_id=call["id"])
     finally:
+        CURRENT_GROUPS.reset(groups_token)
         CURRENT_USER.reset(token)
 
 
