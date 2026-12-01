@@ -64,7 +64,7 @@ Un **agent RAG multi-équipes** construit de zéro, puis porté sur deux platefo
  Agent LangGraph (étape 5) : agent ⇄ outils, mémoire par thread, interrupt
         ▼
  API FastAPI (étape 6) : /ask, /ask/stream, /ask/resume, /health
-   identité : en-tête X-User-Id  ·  thread : propriétaire unique
+   identité : jeton Entra ID (AUTH_MODE=entra) ou en-tête X-User-Id (simulé)  ·  thread : propriétaire unique
         ▼
  Langfuse : une trace par question, scores d'évaluation
 ```
@@ -127,6 +127,9 @@ Lancer une étape : `uv run python -m lab.step1_basics`. Lancer l'API : `uv run 
 | `CONTENT_SAFETY_ENDPOINT`, `CONTENT_SAFETY_KEY` | Prompt Shields | Pour l'étape 11 |
 | `ENABLE_MODEL_ARMOR`, `MODEL_ARMOR_LOCATION`, `MODEL_ARMOR_TEMPLATE` | Model Armor (agent Google Cloud) : `1` active le contrôle ; région et nom du template | Pour l'étape 17 |
 | `THINKING_LEVEL` | Niveau de raisonnement de Gemini (`MINIMAL`, `LOW`, `MEDIUM`, `HIGH`) ; vide = réglage par défaut | Non (étape 18) |
+| `AUTH_MODE` | `entra` (jeton Bearer vérifié) ou `simulated` (en-tête `X-User-Id`, CI et évaluation) | Non (défaut `simulated`) |
+| `ENTRA_TENANT_ID`, `ENTRA_AUDIENCE`, `ENTRA_SCOPE` | Tenant, identifiant client de l'API (jetons v2) et portée attendue | Pour `AUTH_MODE=entra` (l'application refuse de démarrer sans) |
+| `MCP_HTTP_HOST`, `MCP_HTTP_PORT` | Écoute du serveur MCP en HTTP (étape 21) | Non (`127.0.0.1:8001`) |
 
 ### Rôles Azure nécessaires
 
@@ -221,6 +224,18 @@ Résultat : refus de 0,77 sans filtre à 1,00 avec filtre, sans perte de retriev
 **Étape 18 : latence.** Le niveau de raisonnement de Gemini se règle par `THINKING_LEVEL`. Deux runs avec `LOW` : qualité inchangée (1,00 sur les quatre critères), latence de 19 s puis 37 s. L'écart est trop grand pour conclure : aucun gain de latence n'est établi, et le réglage par défaut reste en vigueur.
 
 **Pièges de ce bloc** : la restauration d'un projet supprimé détache la facturation, à réactiver dans la console ; la console propose un essai Security Command Center Premium de 30 jours, puis une facturation à l'usage, dont Model Armor n'a pas besoin ; une mesure de latence sur un seul run ne suffit pas, le quota Gemini fait varier les temps de 20 s.
+
+### Bloc 6 : identité Entra ID et MCP en HTTP (étapes 19 à 21)
+
+**Statut** : le code et les tests hors réseau sont faits (32 tests hors réseau, avec ceux de Model Armor). La validation sur un tenant Entra ID réel reste à faire, selon `docs/AUTH.md`. Tant qu'elle n'est pas faite, le mode `entra` n'a été testé qu'avec des jetons fabriqués.
+
+**Étape 19 : vérification du jeton.** Signature vérifiée avec les clés publiques d'Entra ID, algorithme RS256 fixé (l'en-tête du jeton ne choisit jamais l'algorithme), audience, émetteur, expiration et portée `access_as_user`. Les rôles d'application deviennent les équipes ; un rôle au nom invalide est ignoré et journalisé.
+
+**Étape 20 : l'API.** Avec `AUTH_MODE=entra`, un jeton Bearer est exigé. Sans jeton, ou avec un jeton refusé, la réponse est un 401 au message générique. Les équipes viennent du jeton et sont relues à chaque requête, y compris à la reprise d'une confirmation. `AUTH_MODE=simulated` garde l'en-tête `X-User-Id` pour la CI.
+
+**Étape 21 : MCP en HTTP.** Serveur MCP protégé par OAuth : sans jeton, 401 avec un en-tête qui renvoie aux métadonnées de ressource (RFC 9728). `search_docs` n'a pas de paramètre `team`, et `list_teams` ne renvoie que les équipes de l'appelant.
+
+**Pièges documentés (à vérifier sur le tenant)** : des jetons v1 au lieu de v2 donnent un émetteur différent de celui attendu ; l'application refuse de démarrer en mode `entra` sans `ENTRA_TENANT_ID` ni `ENTRA_AUDIENCE`, et c'est voulu ; un jeton Microsoft Graph n'est pas un jeton pour votre API, et il est refusé à cause de son audience.
 
 ---
 
@@ -450,7 +465,7 @@ Réponses courtes, à reformuler avec ses propres mots.
 ## 10. Limites et suites
 
 **Limites connues**
-- **Identité simulée** : `X-User-Id` vérifié contre une table en dur (`USER_GROUPS`). En production : jeton signé (SSO / Entra ID).
+- **Identité** : le mode `entra` (jeton Entra ID vérifié) est testé hors réseau seulement ; il reste à le valider sur un tenant réel. Le mode `simulated` (table `USER_GROUPS`) reste celui de la CI et de l'évaluation.
 - **Groupes statiques** : ils ne suivent pas SharePoint ou Confluence. Il faudrait synchroniser les droits et gérer la révocation.
 - **Mémoire des threads en mémoire** : un seul worker, perdue au redémarrage.
 - **Prompt Shields** ne détecte pas les demandes formulées doucement.
