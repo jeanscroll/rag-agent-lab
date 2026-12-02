@@ -9,3 +9,4 @@ data/docs/*
 
 # sessions locales de adk web
 .adk/
+.plans/
