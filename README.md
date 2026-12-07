@@ -511,10 +511,10 @@ Réponses courtes, à reformuler avec ses propres mots.
 - **Juge LLM** : bruit de notation. Il est fixé sur Mistral API ; le modèle testé peut être un autre fournisseur, ce qui est voulu, mais le juge reste un LLM.
 - **Jeu de questions** : 25 questions, au-delà des 15 à 20 de la consigne initiale.
 
-- **Plans (bloc 7)** : après un arrêt brutal pendant une action, le plan reste `en_cours` et ni `execute` ni `resume` ne le débloquent (rien n'est rejoué). La double validation n'est protégée que séquentiellement : un fichier JSON ne remplace pas un `UPDATE ... WHERE status`.
+- **Plans (bloc 7)** : après un arrêt brutal, `resume()` ne doit être appelé que si plus aucun processus n'exécute le plan (rien ne le vérifie) ; l'étape coupée en pleine action attend `confirm()`. La double validation n'est protégée que séquentiellement : un fichier JSON ne remplace pas un `UPDATE ... WHERE status`.
 
 **Suites possibles**
-- Débloquer un plan resté `en_cours` en passant l'étape « à vérifier ».
+- Plans en base, avec un verrou d'exécution à la place du fichier JSON.
 - Checkpointer Postgres pour la mémoire des threads (bonus de l'étape 5).
 - Idempotence de l'ingestion par hash de fichier (bonus de l'étape 2).
 - OCR Mistral pour les PDF scannés (bonus de l'étape 2).

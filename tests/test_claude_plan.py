@@ -176,3 +176,59 @@ def test_arguments_qui_ne_collent_pas_sont_refuses(plans_dir):
 
     with pytest.raises(TypeError):
         proposer(etapes)
+
+
+class ArretBrutal(BaseException):
+    """Simule la mort du processus : non attrapée par le `except Exception` de execute()."""
+
+
+def interrompre_a_l_etape_2(monkeypatch):
+    def meurt(destinataire, texte):
+        raise ArretBrutal
+
+    with monkeypatch.context() as m:
+        m.setitem(cp.ACTIONS, "envoyer_message", meurt)
+        plan_id = proposer()
+        cp.validate(plan_id, "Dan")
+        with pytest.raises(ArretBrutal):
+            cp.execute(plan_id)
+    return plan_id
+
+
+def test_plan_interrompu_demande_une_verification_sans_rien_rejouer(
+    plans_dir, appels, monkeypatch
+):
+    plan_id = interrompre_a_l_etape_2(monkeypatch)
+
+    assert cp.execute(plan_id) == "plan en_cours : rien à exécuter"
+    assert cp.resume(plan_id).startswith("étape à vérifier")
+
+    assert statuts(plan_id) == ("partiel", ["executee", "a_verifier", "en_attente"])
+    assert len(appels["creer_ticket"]) == 1
+    assert appels["envoyer_message"] == []
+
+
+@pytest.mark.parametrize(
+    ("done", "envois"), [(True, ["support"]), (False, ["demandeur", "support"])]
+)
+def test_plan_interrompu_reprend_apres_confirmation(
+    plans_dir, appels, monkeypatch, done, envois
+):
+    plan_id = interrompre_a_l_etape_2(monkeypatch)
+    cp.resume(plan_id)
+
+    cp.confirm(plan_id, 2, done=done, verifier="Erin")
+    assert cp.resume(plan_id) == "executee"
+
+    assert len(appels["creer_ticket"]) == 1
+    assert appels["envoyer_message"] == envois
+
+
+def test_confirmation_refusee_hors_etape_a_verifier(plans_dir, appels):
+    plan_id = proposer()
+    cp.validate(plan_id, "Dan")
+
+    assert cp.confirm(plan_id, 1, done=True, verifier="Erin") == (
+        "rien à confirmer pour cette étape"
+    )
+    assert statuts(plan_id) == ("validee", ["en_attente"] * 3)

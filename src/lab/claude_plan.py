@@ -247,8 +247,8 @@ def execute(plan_id: str) -> str:
     """Exécute un plan validé, étape par étape ; renvoie le statut final du plan.
 
     Idempotence : une étape est marquée « en_cours » (avec sa clé plan_id:rang) AVANT l'appel de
-    l'action. Une étape restée « en_cours » après un arrêt brutal devient « a_verifier » : elle
-    n'est jamais relancée automatiquement, car l'action a peut-être déjà eu lieu.
+    l'action. Un plan resté « en_cours » après un arrêt brutal n'est pas relancé ici (il tourne
+    peut-être encore) : c'est resume() qui le reprend, sur demande.
     """
     plan = _load(plan_id)
     if plan["status"] == "proposee":
@@ -266,9 +266,6 @@ def execute(plan_id: str) -> str:
     if plan["status"] != "validee":
         return f"plan {plan['status']} : rien à exécuter"
 
-    for etape in plan["steps"]:
-        if etape["statut"] == "en_cours":
-            etape["statut"] = "a_verifier"
     plan["status"] = "en_cours"
     _save(plan)
 
@@ -301,8 +298,18 @@ def execute(plan_id: str) -> str:
 
 
 def resume(plan_id: str) -> str:
-    """Reprend un plan partiel à partir de l'étape échouée (jamais une étape « a_verifier »)."""
+    """Reprend un plan partiel ou interrompu, sans rejouer ce qui a pu réussir.
+
+    Un plan resté « en_cours » a été interrompu : à n'appeler que si plus aucun processus ne
+    l'exécute. L'étape coupée en pleine action devient « a_verifier » (voir confirm).
+    """
     plan = _load(plan_id)
+    if plan["status"] == "en_cours":
+        for etape in plan["steps"]:
+            if etape["statut"] == "en_cours":
+                etape["statut"] = "a_verifier"
+        plan["status"] = "partiel"
+        _save(plan)
     if plan["status"] != "partiel":
         return f"rien à reprendre (plan {plan['status']})"
     if any(e["statut"] == "a_verifier" for e in plan["steps"]):
@@ -314,3 +321,19 @@ def resume(plan_id: str) -> str:
     plan["status"] = "validee"
     _save(plan)
     return execute(plan_id)
+
+
+def confirm(plan_id: str, rang: int, done: bool, verifier: str) -> str:
+    """Un humain tranche une étape « a_verifier » après avoir regardé l'état réel.
+
+    done=True : l'action a eu lieu, elle ne sera pas rejouée. done=False : elle repart en attente.
+    Dans les deux cas, resume() poursuit ensuite le plan.
+    """
+    plan = _load(plan_id)
+    etape = next((e for e in plan["steps"] if e["rang"] == rang), None)
+    if plan["status"] != "partiel" or etape is None or etape["statut"] != "a_verifier":
+        return "rien à confirmer pour cette étape"
+    etape["statut"] = "executee" if done else "en_attente"
+    etape["verifie_par"] = verifier
+    _save(plan)
+    return f"étape {rang} {etape['statut']} (vérifiée par {verifier})"
