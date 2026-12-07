@@ -30,6 +30,8 @@ dependencies = [
     "google-cloud-aiplatform[adk,agent-engines]>=2.2,<3",
     "google-cloud-modelarmor>=0.7.5",
     "pyjwt[crypto]>=2.15.1",
+    "anthropic>=2.16.0",
+    "truststore>=0.10.5",
 ]
 
 [dependency-groups]
