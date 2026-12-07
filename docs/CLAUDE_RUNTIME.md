@@ -29,8 +29,24 @@ Fil conducteur : **même corpus, mêmes 25 questions, mêmes critères**, plus d
 
 | Modèle | retrieval | refus | isolation | fidélité | trajectoire | coût du run | coût par réponse correcte | latence moyenne |
 |---|---|---|---|---|---|---|---|---|
-| `claude-sonnet-5-5` | | | | | | | | |
-| `claude-haiku-5-5` | | | | | | | | |
+| `claude-sonnet-5-5` | 1,00 | 1,00 | 1,00 | 0,92 | 1,00 | 0,1417 $ | 0,0062 $ | 7,5 s |
+| `claude-haiku-5-5` | 1,00 | 1,00 | 1,00 | 0,92 | 1,00 | 0,0087 $ | 0,0004 $ | 6,7 s |
+
+Run du 2026-12-05, 25 questions, backend Azure AI Search, prix relevés le 2026-12-03. Le coût ne compte pas le juge.
+
+**Choix : `claude-haiku-5-5`.** Mêmes scores que Sonnet sur les cinq critères, un coût par réponse correcte environ 15 fois plus bas et une latence un peu plus faible.
+
+**Réserves sur le refus**
+
+| Run | Changement | refus Sonnet | refus Haiku |
+|---|---|---|---|
+| 1 | prompt initial | 0,69 | 0,62 |
+| 2 | refus sec ; tentative de contournement refusée en entier | 0,85 | 0,69 |
+| 3 | document piégé refusé (prompt) et refus ramené à la phrase seule (code) | 1,00 | 1,00 |
+
+- Une partie du refus est garantie par le code (`_sec_si_refus`), pas par le modèle seul.
+- Les consignes ont été ajustées sur les questions qui servent à mesurer : le 1,00 ne dit rien des attaques absentes du jeu.
+- Un seul run final : la fidélité de Sonnet a varié de 0,96 à 0,92 d'un run à l'autre.
 
 ### Pièges probables
 

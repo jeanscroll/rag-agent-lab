@@ -17,9 +17,10 @@ Un **agent RAG multi-équipes** construit de zéro, puis porté sur deux platefo
 - **Une sécurité par identité, côté serveur** : le filtre de droits est construit à partir de l'utilisateur authentifié, jamais à partir de la requête du client. Vérifié sur pgvector, Azure AI Search et Vertex AI Search : aucun passage hors équipe n'est cité (isolation 1,00).
 - **Une défense contre l'injection de prompts, sur les deux clouds** : Prompt Shields (Azure) écarte un document piégé avant le modèle (refus 1,00). Sur Google Cloud, sans filtre, le modèle lit le document piégé et le refus tombe à 0,69 ou 0,77 selon le run. Model Armor, le filtre Google (étape 17), remonte le refus à 1,00 sans perte de retrieval ni d'isolation. Les écarts sont documentés et mesurés.
 - **Une évaluation reproductible** : 25 questions, quatre critères (retrieval, refus, isolation, fidélité), des seuils de non-régression, et une CI qui échoue quand un prompt est dégradé (testé).
+- **Une boucle d'agent écrite sans cadre, sur l'API Claude** : outils, limites, cache et coût par passage, testés hors réseau ; plans validés par un humain ; Sonnet et Haiku départagés au coût par réponse correcte ([résultats](docs/CLAUDE_RUNTIME.md)).
 - **Un déploiement en production** : un agent ADK déployé sur Vertex AI Agent Engine, avec un compte de service à droits minimaux, tracé dans Cloud Trace, appelé avec une identité.
 
-**Stack** : Python 3.12, LangChain, LangGraph, ADK, MCP, FastAPI, Docker, pgvector, Langfuse, GitHub Actions, Azure (Foundry, AI Search, Content Safety, Azure CLI), Google Cloud (Vertex AI, Gemini, Vertex AI Search, Cloud Storage, Agent Engine, Model Armor).
+**Stack** : Python 3.12, LangChain, LangGraph, ADK, API Claude, MCP, FastAPI, Docker, pgvector, Langfuse, GitHub Actions, Azure (Foundry, AI Search, Content Safety, Azure CLI), Google Cloud (Vertex AI, Gemini, Vertex AI Search, Cloud Storage, Agent Engine, Model Armor).
 
 **Pour aller plus loin**
 - [Démo de 5 minutes](docs/DEMO-GCP.md) : le parcours, ce qu'il faut montrer, les questions probables.
@@ -87,6 +88,10 @@ Un **agent RAG multi-équipes** construit de zéro, puis porté sur deux platefo
 | `tests/test_eval.py` | Évaluation : retrieval, refus, isolation, fidélité, latence |
 | `agents/rag_agent/armor.py` | Model Armor : contrôle de la question (callback ADK) et des passages (étape 17) |
 | `tests/test_armor.py` | Tests de Model Armor, sans réseau (fausse fonction de contrôle) |
+| `src/lab/claude_runtime.py` | Boucle d'outils sur l'API Claude : limites, cache, coût (bloc 7) |
+| `src/lab/claude_plan.py` | Plan proposé, validé, exécuté et repris (étape 24) |
+| `tests/test_claude_runtime.py`, `tests/test_claude_plan.py` | Tests du bloc 7, sans réseau |
+| `tests/test_eval_claude.py` | Évaluation Sonnet / Haiku, payante, lancée à la demande |
 | `.github/workflows/eval.yml` | CI : évaluation à chaque pull request |
 | `Dockerfile`, `docker-compose.yml` | Image de l'API, base pgvector, healthcheck |
 
@@ -120,6 +125,7 @@ Lancer une étape : `uv run python -m lab.step1_basics`. Lancer l'API : `uv run 
 | `CHAT_MODEL`, `EMBEDDING_MODEL`, `EMBEDDING_SIZE` | Modèles Mistral API (1024 dimensions) | Non |
 | `DATABASE_URL`, `VECTOR_TABLE` | pgvector | Non (valeurs locales par défaut) |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` | Traces et scores | Pour les traces |
+| `ANTHROPIC_API_KEY` | API Claude (bloc 7) ; fixer un plafond de dépense dans la console | Pour le bloc 7 |
 | `LLM_PROVIDER` | `mistral`, `foundry-openai` ou `foundry-mistral` | Non (défaut `mistral`) |
 | `AZURE_AI_PROJECT_ENDPOINT`, `AZURE_CHAT_DEPLOYMENT`, `AZURE_MISTRAL_DEPLOYMENT` | Foundry, authentifié par `az login` | Pour Foundry |
 | `SEARCH_BACKEND` | `pgvector` ou `ai_search` (évaluation) | Non |
@@ -237,6 +243,16 @@ Résultat : refus de 0,77 sans filtre à 1,00 avec filtre, sans perte de retriev
 
 **Pièges documentés (à vérifier sur le tenant)** : des jetons v1 au lieu de v2 donnent un émetteur différent de celui attendu ; l'application refuse de démarrer en mode `entra` sans `ENTRA_TENANT_ID` ni `ENTRA_AUDIENCE`, et c'est voulu ; un jeton Microsoft Graph n'est pas un jeton pour votre API, et il est refusé à cause de son audience.
 
+### Bloc 7 : runtime d'agent sur l'API Claude (étapes 22 à 25)
+
+Consignes et résultats : [docs/CLAUDE_RUNTIME.md](docs/CLAUDE_RUNTIME.md).
+
+**Étapes 22 et 23 : la boucle.** Un seul outil, `search_docs`, avec le seul argument `question` : l'identité vient du code. Limites de tours, de tokens et de durée. Mesure du cache sur deux passages identiques : le second lit 2 360 tokens depuis le cache et n'en écrit aucun. L'économie reste faible (environ 6 %), car la sortie pèse les deux tiers du coût.
+
+**Étape 24 : les plans.** L'agent propose, un humain valide, le code exécute étape par étape, s'arrête à la première erreur et reprend sans rejouer. Les actions sont simulées.
+
+**Étape 25 : l'évaluation.** Haiku retenu : mêmes scores que Sonnet, environ 15 fois moins cher par réponse correcte.
+
 ---
 
 ## 4. Compétences acquises
@@ -253,6 +269,11 @@ Résultat : refus de 0,77 sans filtre à 1,00 avec filtre, sans perte de retriev
 - LangGraph : état typé, nœuds, arêtes conditionnelles, checkpointer, `interrupt` et reprise.
 - Outils : docstrings comme interface, erreurs renvoyées au modèle, contrôle des arguments.
 - MCP : serveur (outils, ressources, prompts), transport stdio, client LangChain.
+
+**API Claude**
+- Boucle d'outils à la main : `tool_use` / `tool_result`, appels parallèles, motifs d'arrêt, limites.
+- Cache du prompt, lecture de `usage`, coût par passage et par réponse correcte.
+- Actions sensibles : plan validé par un humain, clé d'idempotence, reprise.
 
 **Observabilité et évaluation**
 - Langfuse : traces imbriquées (`@observe` + `CallbackHandler`), scores, prix des modèles, flush.
@@ -313,6 +334,11 @@ Les erreurs les plus instructives du projet. Chacune a coûté du temps ; les no
 | Projet restauré, mais commandes refusées | La suppression détache la facturation | Réactiver la facturation dans la console, puis relancer |
 | Latence qui varie de 20 s entre deux runs identiques | Quota et charge de Gemini | Mesurer les appels seuls, et répéter les runs avant de conclure |
 
+| Évaluation Claude arrêtée avant la première question | `SEARCH_BACKEND` vaut `pgvector` par défaut, le runtime exige AI Search | `$env:SEARCH_BACKEND="ai_search"` pour le run |
+| Refus « bavard » : phrase de refus suivie de citations | Le modèle ne suit pas toujours la consigne de refus sec | Consigne dans le prompt **et** garde-fou dans le code |
+| `az` : `CERTIFICATE_VERIFY_FAILED` après un changement de wifi | L'analyse HTTPS d'Avast présente son certificat, inconnu de l'Azure CLI (le code Python passe grâce à `truststore`) | Exclure les domaines dans Avast |
+| Une erreur Azure fait tomber toute l'évaluation | Exception non attrapée dans une fixture de session | Vérification préalable, puis échec noté question par question |
+
 ---
 
 ## 6. Résultats mesurés
@@ -350,6 +376,15 @@ Mesures réelles, sur le jeu de 25 questions. Le juge est un LLM : les scores va
 
 **Lecture** : le filtre corrige le refus sans coût mesurable sur la qualité. Les écarts de latence entre runs (22 s à 41 s pour une même configuration) sont plus grands que les effets qu'on cherche à mesurer.
 
+**API Claude, bloc 7 (étape 25)** : 25 questions, Azure AI Search, run du 2026-12-05.
+
+| Modèle | retrieval | refus | isolation | fidélité | trajectoire | coût par réponse correcte | latence |
+|---|---|---|---|---|---|---|---|
+| Claude Sonnet 5.5 | 1,00 | 1,00 | 1,00 | 0,92 | 1,00 | 0,0062 $ | 7,5 s |
+| Claude Haiku 5.5 | 1,00 | 1,00 | 1,00 | 0,92 | 1,00 | 0,0004 $ | 6,7 s |
+
+**Lecture** : les consignes de refus ont été ajustées sur ce jeu, et une partie du refus est garantie par le code. [Détail et réserves](docs/CLAUDE_RUNTIME.md).
+
 ---
 
 ## 7. Commandes de référence
@@ -363,6 +398,7 @@ uv run python -m lab.step1_basics             # lancer une étape
 uv run uvicorn lab.api:app --reload           # API en local
 uv run mcp dev src/lab/mcp_server.py --with-editable .   # inspecteur MCP (npx requis)
 uv run pytest -s -o faulthandler_timeout=200  # évaluation (tableau des scores)
+$env:RUN_CLAUDE_EVAL=1; $env:SEARCH_BACKEND="ai_search"; uv run pytest tests/test_eval_claude.py -s  # payant
 ```
 
 **Changer de fournisseur ou de backend pour un run** (variables de session, à réinitialiser ensuite)
@@ -475,7 +511,10 @@ Réponses courtes, à reformuler avec ses propres mots.
 - **Juge LLM** : bruit de notation. Il est fixé sur Mistral API ; le modèle testé peut être un autre fournisseur, ce qui est voulu, mais le juge reste un LLM.
 - **Jeu de questions** : 25 questions, au-delà des 15 à 20 de la consigne initiale.
 
+- **Plans (bloc 7)** : après un arrêt brutal, `resume()` ne doit être appelé que si plus aucun processus n'exécute le plan (rien ne le vérifie) ; l'étape coupée en pleine action attend `confirm()`. La double validation n'est protégée que séquentiellement : un fichier JSON ne remplace pas un `UPDATE ... WHERE status`.
+
 **Suites possibles**
+- Plans en base, avec un verrou d'exécution à la place du fichier JSON.
 - Checkpointer Postgres pour la mémoire des threads (bonus de l'étape 5).
 - Idempotence de l'ingestion par hash de fichier (bonus de l'étape 2).
 - OCR Mistral pour les PDF scannés (bonus de l'étape 2).
